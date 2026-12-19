@@ -1,0 +1,132 @@
+name: llamabox
+
+x-app-environment: &app-environment
+  REDIS_HOST: redis
+  NEO4J_URI: bolt://neo4j:7687
+  EMBEDDING_SERVER: http://embed:8000/embedding
+  RERANK_SERVER: http://rerank:8008/rerank
+  LLAMA_SERVER: http://llama:8080/completion
+
+x-app-service: &app-service
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.app
+    args:
+      INFORMATION_EXTRACTOR_REF: ${INFORMATION_EXTRACTOR_REF:-master}
+  image: llamabox-app:local
+  restart: unless-stopped
+  env_file: .env
+  environment: *app-environment
+  depends_on:
+    redis:
+      condition: service_healthy
+    neo4j:
+      condition: service_healthy
+    llama:
+      condition: service_started
+    embed:
+      condition: service_started
+    rerank:
+      condition: service_started
+  volumes:
+    - app_data:/app/data
+
+services:
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    restart: unless-stopped
+    command: ["redis-stack-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  neo4j:
+    image: neo4j:5-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}"
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 768m
+      NEO4J_server_memory_pagecache_size: 512m
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  llama:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.llama
+    image: llamabox-llama:local
+    restart: unless-stopped
+    command: ["-m", "/models/Gemma3-1b.gguf", "--host", "0.0.0.0", "--port", "8080", "-t", "4", "-c", "2048", "--no-webui"]
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 3g
+
+  embed:
+    image: llamabox-llama:local
+    restart: unless-stopped
+    command: ["--embedding", "-m", "/models/nomic-embed-text-v1.5.gguf", "--host", "0.0.0.0", "--port", "8000", "-t", "2", "-c", "2048"]
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "127.0.0.1:8001:8000"
+    mem_limit: 2g
+
+  rerank:
+    image: llamabox-llama:local
+    restart: unless-stopped
+    command: ["-m", "/models/bge-reranker-v2-m3-Q2_K.gguf", "--reranking", "--host", "0.0.0.0", "--port", "8008", "-t", "2", "-c", "2048"]
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "127.0.0.1:8008:8008"
+    mem_limit: 2g
+
+  api:
+    <<: *app-service
+    ports:
+      - "127.0.0.1:5001:5000"
+    command: ["python", "http-server.py"]
+
+  worker:
+    <<: *app-service
+    environment:
+      <<: *app-environment
+      SPANBERT_MODEL_DIR: /models/spanbert
+      SPANBERT_BATCH_SIZE: "2"
+    depends_on:
+      redis:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      llama:
+        condition: service_started
+      embed:
+        condition: service_started
+      rerank:
+        condition: service_started
+    volumes:
+      - app_data:/app/data
+      - ./models/spanbert:/models/spanbert:ro
+    command: ["rq", "worker", "-u", "redis://redis:6379", "snippet_queue"]
+
+volumes:
+  redis_data:
+  neo4j_data:
+  neo4j_logs:
+  app_data:
