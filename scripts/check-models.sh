@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 required=(
-  "$ROOT/models/Gemma3-1b.gguf"
+  "$ROOT/models/granite-4.2-3b-Q6_K.gguf"
   "$ROOT/models/nomic-embed-text-v1.5.gguf"
   "$ROOT/models/bge-reranker-v2-m3-Q2_K.gguf"
   "$ROOT/models/spanbert/pytorch_model.bin"

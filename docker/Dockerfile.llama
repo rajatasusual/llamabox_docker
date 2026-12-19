@@ -2,8 +2,6 @@ FROM ubuntu:24.04 AS build
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-ARG LLAMA_CPP_REF=b5046
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        git cmake ninja-build build-essential ca-certificates libcurl4-openssl-dev \
@@ -12,7 +10,7 @@ RUN apt-get update \
 WORKDIR /src
 RUN git clone https://github.com/ggml-org/llama.cpp.git \
     && cd llama.cpp \
-    && git checkout "${LLAMA_CPP_REF}"
+    && git submodule update --init --recursive
 
 WORKDIR /src/llama.cpp
 RUN cmake -S . -B build -G Ninja \

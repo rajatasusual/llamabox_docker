@@ -30,8 +30,8 @@ download() {
 # These URLs currently use moving upstream refs. Pin model revisions and add
 # SHA-256 verification before treating this as a reproducible release process.
 download \
-  "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q2_K_L.gguf" \
-  "$MODELS_DIR/Gemma3-1b.gguf"
+  "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/main/granite-4.2-3b-Q6_K.gguf" \
+  "$MODELS_DIR/granite-4.2-3b-Q6_K.gguf"
 
 download \
   "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_S.gguf" \

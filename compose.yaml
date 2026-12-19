@@ -79,7 +79,7 @@ services:
     restart: unless-stopped
     command:
       - -m
-      - /models/Gemma3-1b.gguf
+      - /models/granite-4.2-3b-Q6_K.gguf
       - --host
       - 0.0.0.0
       - --port
@@ -87,13 +87,13 @@ services:
       - -t
       - "4"
       - -c
-      - "2048"
+      - "8192"
       - --no-webui
     volumes:
       - ./models:/models:ro
     ports:
       - "127.0.0.1:8080:8080"
-    mem_limit: 3g
+    mem_limit: 4g
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
       interval: 10s

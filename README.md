@@ -16,7 +16,7 @@ The deployment consists of the following services:
 | Worker | Redis Queue worker for asynchronous document processing |
 | Redis Stack | Vector search and job queue |
 | Neo4j | Graph database for entities and relationships |
-| Llama | Local Gemma 3 1B inference |
+| Llama | Local Granite 4.2 3B inference |
 | Embed | Nomic embedding model |
 | Rerank | BGE reranking model |
 
@@ -52,7 +52,7 @@ llamabox-docker/
 ├── vendor/
 │   └── information_extractor/
 ├── models/
-│   ├── Gemma3-1b.gguf
+│   ├── granite-4.2-3b-Q6_K.gguf
 │   ├── nomic-embed-text-v1.5.gguf
 │   ├── bge-reranker-v2-m3-Q2_K.gguf
 │   └── spanbert/
@@ -90,7 +90,7 @@ The deployment currently requires:
 
 | Model | Purpose |
 |---|---|
-| Gemma 3 1B GGUF | Text generation |
+| Granite 4.2 3b GGUF | Text generation |
 | Nomic Embed Text v1.5 GGUF | Text embeddings |
 | BGE Reranker v2-m3 GGUF | Search result reranking |
 | SpanBERT | Relationship extraction |
