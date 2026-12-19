@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 required=(
-  "models/Gemma3-1b.gguf"
-  "models/nomic-embed-text-v1.5.gguf"
-  "models/bge-reranker-v2-m3-Q2_K.gguf"
-  "models/spanbert/pytorch_model.bin"
-  "models/spanbert/config.json"
+  "$ROOT/models/Gemma3-1b.gguf"
+  "$ROOT/models/nomic-embed-text-v1.5.gguf"
+  "$ROOT/models/bge-reranker-v2-m3-Q2_K.gguf"
+  "$ROOT/models/spanbert/pytorch_model.bin"
+  "$ROOT/models/spanbert/config.json"
 )
 
 missing=0
 for file in "${required[@]}"; do
   if [[ ! -s "$file" ]]; then
-    echo "Missing or empty: $file"
+    echo "Missing or empty: ${file#"$ROOT"/}"
     missing=1
   fi
 done
 
 if (( missing )); then
-  echo "Add the three GGUF files to models/ and run scripts/download-spanbert-models.sh."
+  echo "Run ./scripts/download-models.sh to download all required model files."
   exit 1
 fi
 

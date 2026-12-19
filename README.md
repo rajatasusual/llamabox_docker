@@ -1,37 +1,106 @@
-# llamabox_docker
+# Llamabox Docker
 
-Docker deployment configuration for running Llamabox on the Mac mini.
+A Docker-based deployment of [Llamabox](https://github.com/rajatasusual/llamabox) for running a local Retrieval-Augmented Generation (RAG) stack on an Apple Silicon Mac mini.
+
+This repository packages the Llamabox application and its supporting services into a Docker Compose deployment. It also integrates [information_extractor](https://github.com/rajatasusual/information_extractor), which provides named entity recognition, coreference resolution and relationship extraction using spaCy and SpanBERT.
+
+The initial deployment uses CPU-based inference through llama.cpp. Apple Metal acceleration is planned as a subsequent enhancement.
+
+## Architecture
+
+The deployment consists of the following services:
+
+| Service | Purpose |
+|---|---|
+| API | Flask HTTP API for receiving snippets and executing searches |
+| Worker | Redis Queue worker for asynchronous document processing |
+| Redis Stack | Vector search and job queue |
+| Neo4j | Graph database for entities and relationships |
+| Llama | Local Gemma 3 1B inference |
+| Embed | Nomic embedding model |
+| Rerank | BGE reranking model |
+
+The application services communicate through Docker's internal network using service names rather than localhost.
+
+## Repositories
+
+- [Llamabox](https://github.com/rajatasusual/llamabox): Original application and RAG pipeline.
+- [information_extractor](https://github.com/rajatasusual/information_extractor): Information extraction library used by the worker.
+
+The deployment stages the required application scripts and installs the extractor package within the application image.
 
 ## Prerequisites
 
-- Docker Desktop with Compose v2
-- Git and curl
-- The upstream `rajatasusual/llamabox` repository containing:
-  - `scripts/*.py`
-  - `information_extractor/pipeline.py` (the custom pipeline integration)
-- The three GGUF model files listed below
+- Apple Silicon Mac mini or another supported Mac.
+- Docker Desktop with Docker Compose v2.
+- Git and curl.
+- Sufficient available memory and disk space for the application and model files.
 
-## First-time setup
+## Project structure
+
+```text
+llamabox-docker/
+├── compose.yaml
+├── Dockerfile.app
+├── Dockerfile.llama
+├── .env.example
+├── .gitignore
+├── scripts/
+│   ├── prepare.sh
+│   ├── download-models.sh
+│   └── check-models.sh
+├── vendor/
+│   └── information_extractor/
+├── models/
+│   ├── Gemma3-1b.gguf
+│   ├── nomic-embed-text-v1.5.gguf
+│   ├── bge-reranker-v2-m3-Q2_K.gguf
+│   └── spanbert/
+└── README.md
+```
+
+## Initial setup
+
+### 1. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env and set NEO4J_PASSWORD to a strong unique value.
-
-chmod +x scripts/*.sh
-./scripts/prepare.sh
-./scripts/download-spanbert-models.sh
 ```
 
-Place these GGUF files in `models/`:
+Set a strong, unique Neo4j password in `.env`.
 
-- `Gemma3-1b.gguf`
-- `nomic-embed-text-v1.5.gguf`
-- `bge-reranker-v2-m3-Q2_K.gguf`
+Do not commit `.env` or model files to Git.
 
-Then validate and start:
+### 2. Prepare application dependencies
+
+```bash
+chmod +x scripts/*.sh
+./scripts/prepare.sh
+```
+
+This stages the required Llamabox application scripts and the information_extractor source code.
+
+### 3. Download models
+
+```bash
+./scripts/download-models.sh
+```
+
+The deployment currently requires:
+
+| Model | Purpose |
+|---|---|
+| Gemma 3 1B GGUF | Text generation |
+| Nomic Embed Text v1.5 GGUF | Text embeddings |
+| BGE Reranker v2-m3 GGUF | Search result reranking |
+| SpanBERT | Relationship extraction |
+| en_core_web_md | Named entity recognition and NLP |
+
+### 4. Validate and start
 
 ```bash
 ./scripts/check-models.sh
+
 docker compose config
 docker compose build
 docker compose up -d
@@ -40,32 +109,105 @@ docker compose ps
 
 ## Local endpoints
 
-- API: `http://127.0.0.1:5001`
-- Base inference: `http://127.0.0.1:8080`
-- Embeddings: `http://127.0.0.1:8001`
-- Reranker: `http://127.0.0.1:8008`
-- Neo4j Browser: `http://127.0.0.1:7474`
+| Service | Endpoint |
+|---|---|
+| Application API | http://127.0.0.1:5001 |
+| Llama inference | http://127.0.0.1:8080 |
+| Embedding server | http://127.0.0.1:8001 |
+| Reranking server | http://127.0.0.1:8008 |
+| Neo4j Browser | http://127.0.0.1:7474 |
 
-The API and data services bind to loopback by default. This is a safe local-only default; it will not accept connections addressed to the Mac mini's Tailscale IP. For remote use, change the API host binding to the Mac mini's Tailscale IP (or use a host-level firewall rule that permits the API only on the Tailscale interface). Do not publish unauthenticated services to the public internet.
+The API and supporting services are bound to loopback by default.
 
-Inside Compose, services use container DNS and container ports (for example `embed:8000` and `api:5000`). Host ports are only for access from the Mac.
+Inside Docker Compose, services use container DNS names and internal ports. For example, the worker accesses the embedding service through `embed:8000`.
+
+## API capabilities
+
+The underlying Llamabox API provides the following capabilities:
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | API and queue health |
+| `/snippet` | POST | Submit snippets for asynchronous processing |
+| `/page` | POST | Submit page data |
+| `/job_status/<job_id>` | GET | Retrieve job status |
+| `/failed_jobs` | GET | List failed jobs |
+| `/rsearch` | POST | Redis vector search |
+| `/nsearch` | POST | Neo4j-enriched search |
+| `/search` | POST | Contextual search and answer generation |
 
 ## Common operations
 
+Start the stack:
+
 ```bash
-docker compose logs -f
-docker compose ps
-docker compose down
+docker compose up -d
+```
+
+Rebuild and restart:
+
+```bash
 docker compose up -d --build
 ```
 
-`docker compose down` preserves named volumes. Do not add `-v` unless you intend to delete persisted application, Redis, and Neo4j data.
+View service status:
 
-## Important implementation notes
+```bash
+docker compose ps
+```
 
-- `prepare.sh` stages the Python scripts and custom pipeline from the selected Llamabox revision. It fails if `information_extractor/pipeline.py` is absent.
-- The extractor package is installed from its Git repository. Set `INFORMATION_EXTRACTOR_REF` to a reviewed commit SHA in `.env` before relying on repeatable builds; `master` is a moving reference.
-- `Dockerfile.llama` pins a llama.cpp revision through `LLAMA_CPP_REF`. Review and update it deliberately.
-- The SpanBERT download script currently follows the upstream `master` branch. For fully reproducible deployments, replace those URLs with immutable commit URLs and record the revision.
-- Docker containers run CPU inference in this configuration. This does not enable Apple Metal acceleration.
-- The Dockerfiles and Compose file need a successful local build and end-to-end test before treating this deployment as production-ready.
+View logs:
+
+```bash
+docker compose logs -f
+```
+
+Stop services:
+
+```bash
+docker compose down
+```
+
+Named Docker volumes preserve application and database data when services are stopped.
+
+**Warning:** `docker compose down -v` deletes the named volumes, including Redis, Neo4j and application data.
+
+## Configuration and reproducibility
+
+The deployment uses environment variables for service discovery and application configuration.
+
+Important configuration references:
+
+- `NEO4J_PASSWORD`: Neo4j authentication.
+- `INFORMATION_EXTRACTOR_REF`: Reviewed information_extractor Git commit.
+- `LLAMA_CPP_REF`: llama.cpp source revision.
+
+For repeatable builds, use reviewed immutable Git commit SHAs rather than moving branch references.
+
+Model downloads should also be pinned to upstream revisions and validated using checksums before being treated as reproducible production inputs.
+
+## Security
+
+- Services bind to localhost by default.
+- Redis is not exposed on the host network.
+- Neo4j authentication is enabled.
+- Model directories are mounted read-only.
+- Application and database state are kept in named volumes.
+- Do not expose unauthenticated inference or application endpoints directly to the public internet.
+
+For access over Tailscale, configure the application endpoint to bind to the appropriate Tailscale interface or use a host-level firewall policy.
+
+## Current limitations
+
+- Inference runs on CPU.
+- Apple Metal GPU acceleration is not yet enabled.
+- Container readiness and end-to-end processing should be validated on the target Mac.
+- Model downloads and dependency revisions require additional pinning for fully reproducible builds.
+
+## Upstream projects
+
+- [Llamabox](https://github.com/rajatasusual/llamabox)
+- [Information Extractor](https://github.com/rajatasusual/information_extractor)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)
+- [Redis Stack](https://redis.io/)
+- [Neo4j](https://neo4j.com/)

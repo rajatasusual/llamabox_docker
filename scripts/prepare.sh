@@ -2,27 +2,59 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+VENDOR="$ROOT/vendor"
+RUNTIME_SCRIPTS="$ROOT/scripts"
 
-UPSTREAM_REPO="${LLAMABOX_REPO:-https://github.com/rajatasusual/llamabox.git}"
-UPSTREAM_REF="${LLAMABOX_REF:-master}"
+mkdir -p "$VENDOR" "$RUNTIME_SCRIPTS"
 
-git clone --depth 1 --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" "$TMP_DIR/llamabox"
+LLAMABOX_REF="${LLAMABOX_REF:-master}"
+INFORMATION_EXTRACTOR_REF="${INFORMATION_EXTRACTOR_REF:-master}"
 
-mkdir -p "$ROOT/scripts"
-find "$ROOT/scripts" -maxdepth 1 -type f -delete
-cp "$TMP_DIR/llamabox"/scripts/*.py "$ROOT/scripts/"
+clone_or_update() {
+  local repo_dir="$1"
+  local repo_url="$2"
+  local ref="$3"
 
-# The custom pipeline must be committed in the upstream llamabox repository.
-if [[ -f "$TMP_DIR/llamabox/information_extractor/pipeline.py" ]]; then
-  mkdir -p "$ROOT/integration/information_extractor"
-  cp "$TMP_DIR/llamabox/information_extractor/"*.py "$ROOT/integration/information_extractor/"
-else
-  echo "ERROR: information_extractor/pipeline.py was not found in the selected llamabox revision." >&2
-  echo "Commit the pipeline integration to llamabox, then rerun prepare.sh." >&2
-  exit 1
-fi
+  if [[ ! -d "$repo_dir/.git" ]]; then
+    GIT_LFS_SKIP_SMUDGE=1 git clone "$repo_url" "$repo_dir"
+  fi
 
-printf '%s\\n' "$UPSTREAM_REF" > "$ROOT/.llamabox-upstream-ref"
-echo "Application scripts and pipeline integration staged."
+  git -C "$repo_dir" fetch --depth 1 origin "$ref"
+  git -C "$repo_dir" checkout --detach FETCH_HEAD
+}
+
+clone_or_update \
+  "$VENDOR/llamabox" \
+  "https://github.com/rajatasusual/llamabox.git" \
+  "$LLAMABOX_REF"
+
+clone_or_update \
+  "$VENDOR/information_extractor" \
+  "https://github.com/rajatasusual/information_extractor.git" \
+  "$INFORMATION_EXTRACTOR_REF"
+
+# Seed the local runtime scripts only when absent. Existing local changes to
+# helper.py/http-server.py/worker.py are preserved and remain git-ignored.
+shopt -s nullglob
+for source in "$VENDOR/llamabox"/scripts/*.py; do
+  target="$RUNTIME_SCRIPTS/$(basename "$source")"
+  if [[ ! -e "$target" ]]; then
+    cp "$source" "$target"
+    echo "Seeded $target"
+  fi
+done
+shopt -u nullglob
+
+test -f "$VENDOR/information_extractor/information_extractor/pipeline.py"
+test -f "$VENDOR/information_extractor/information_extractor/iecode/spanbert.py"
+test -f "$VENDOR/information_extractor/information_extractor/iecode/rel_extractor.py"
+test -f "$RUNTIME_SCRIPTS/http-server.py"
+test -f "$RUNTIME_SCRIPTS/helper.py"
+test -f "$RUNTIME_SCRIPTS/worker.py"
+
+printf '%s\n' "$(git -C "$VENDOR/llamabox" rev-parse HEAD)" > "$ROOT/.llamabox-commit"
+printf '%s\n' "$(git -C "$VENDOR/information_extractor" rev-parse HEAD)" > "$ROOT/.information-extractor-commit"
+
+echo "Deployment source prepared."
+echo "Llamabox commit: $(cat "$ROOT/.llamabox-commit")"
+echo "information_extractor commit: $(cat "$ROOT/.information-extractor-commit")"

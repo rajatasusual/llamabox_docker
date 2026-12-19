@@ -2,7 +2,9 @@ name: llamabox
 
 x-app-environment: &app-environment
   REDIS_HOST: redis
+  REDIS_PORT: "6379"
   NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USERNAME: neo4j
   EMBEDDING_SERVER: http://embed:8000/embedding
   RERANK_SERVER: http://rerank:8008/rerank
   LLAMA_SERVER: http://llama:8080/completion
@@ -11,11 +13,10 @@ x-app-service: &app-service
   build:
     context: .
     dockerfile: docker/Dockerfile.app
-    args:
-      INFORMATION_EXTRACTOR_REF: ${INFORMATION_EXTRACTOR_REF:-master}
   image: llamabox-app:local
   restart: unless-stopped
-  env_file: .env
+  env_file:
+    - .env
   environment: *app-environment
   depends_on:
     redis:
@@ -23,11 +24,11 @@ x-app-service: &app-service
     neo4j:
       condition: service_healthy
     llama:
-      condition: service_started
+      condition: service_healthy
     embed:
-      condition: service_started
+      condition: service_healthy
     rerank:
-      condition: service_started
+      condition: service_healthy
   volumes:
     - app_data:/app/data
 
@@ -43,6 +44,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+      start_period: 10s
 
   neo4j:
     image: neo4j:5-community
@@ -59,43 +61,99 @@ services:
       - "127.0.0.1:7474:7474"
       - "127.0.0.1:7687:7687"
     healthcheck:
-      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' >/dev/null 2>&1"]
+      test:
+        - CMD-SHELL
+        - 'cypher-shell -u neo4j -p "$${NEO4J_AUTH#neo4j/}" "RETURN 1" >/dev/null 2>&1'
       interval: 15s
       timeout: 10s
       retries: 20
+      start_period: 30s
 
   llama:
     build:
       context: .
       dockerfile: docker/Dockerfile.llama
+      args:
+        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-b5046}
     image: llamabox-llama:local
     restart: unless-stopped
-    command: ["-m", "/models/Gemma3-1b.gguf", "--host", "0.0.0.0", "--port", "8080", "-t", "4", "-c", "2048", "--no-webui"]
+    command:
+      - -m
+      - /models/Gemma3-1b.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -t
+      - "4"
+      - -c
+      - "2048"
+      - --no-webui
     volumes:
       - ./models:/models:ro
     ports:
       - "127.0.0.1:8080:8080"
     mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
 
   embed:
     image: llamabox-llama:local
     restart: unless-stopped
-    command: ["--embedding", "-m", "/models/nomic-embed-text-v1.5.gguf", "--host", "0.0.0.0", "--port", "8000", "-t", "2", "-c", "2048"]
+    command:
+      - --embedding
+      - -m
+      - /models/nomic-embed-text-v1.5.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - -t
+      - "2"
+      - -c
+      - "2048"
     volumes:
       - ./models:/models:ro
     ports:
       - "127.0.0.1:8001:8000"
     mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
 
   rerank:
     image: llamabox-llama:local
     restart: unless-stopped
-    command: ["-m", "/models/bge-reranker-v2-m3-Q2_K.gguf", "--reranking", "--host", "0.0.0.0", "--port", "8008", "-t", "2", "-c", "2048"]
+    command:
+      - -m
+      - /models/bge-reranker-v2-m3-Q2_K.gguf
+      - --reranking
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8008"
+      - -t
+      - "2"
+      - -c
+      - "2048"
     volumes:
       - ./models:/models:ro
     ports:
       - "127.0.0.1:8008:8008"
     mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8008/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
 
   api:
     <<: *app-service
@@ -109,17 +167,6 @@ services:
       <<: *app-environment
       SPANBERT_MODEL_DIR: /models/spanbert
       SPANBERT_BATCH_SIZE: "2"
-    depends_on:
-      redis:
-        condition: service_healthy
-      neo4j:
-        condition: service_healthy
-      llama:
-        condition: service_started
-      embed:
-        condition: service_started
-      rerank:
-        condition: service_started
     volumes:
       - app_data:/app/data
       - ./models/spanbert:/models/spanbert:ro

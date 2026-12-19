@@ -1,3 +1,29 @@
+# Secrets and local configuration
 .env
-models/*
-!models/.gitkeep
+.env.*
+!.env.example
+
+# Imported upstream repositories and generated source snapshots
+/vendor/
+.llamabox-commit
+.information-extractor-commit
+
+# Runtime Python scripts copied from the upstream Llamabox repository.
+# These are local deployment inputs; do not commit imported copies.
+# Keep the deployment helper shell scripts tracked.
+/scripts/*.py
+
+# Downloaded model weights and local runtime data
+/models/*
+!/models/.gitkeep
+/data/
+/logs/
+
+# Python/build/editor artefacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+.DS_Store
