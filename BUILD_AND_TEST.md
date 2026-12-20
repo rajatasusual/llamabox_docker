@@ -1,0 +1,330 @@
+# Clean Build and Test Guide
+
+This guide rebuilds the Llamabox Docker services and validates either native generation backend: AFM or Granite 4.2 3B Q6_K.
+
+It deliberately preserves Docker named volumes. A clean image rebuild does not require deleting Redis or Neo4j data.
+
+## 1. Check the working tree
+
+Run from the repository root:
+
+```bash
+git status --short
+git diff --check
+```
+
+Commit or stash local changes before switching branches or pulling upstream changes. Do not run `git reset --hard` to resolve a checkout error unless you have deliberately decided to discard local work.
+
+## 2. Configure the environment
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and set:
+
+- `GENERATION_BACKEND=afm` or `GENERATION_BACKEND=granite`
+- `LLAMA_API_KEY` to a long random secret
+- `AFM_API_KEY` to the same secret when using AFM
+- `NEO4J_PASSWORD` to a strong password
+
+The application sends `Authorization: Bearer <LLAMA_API_KEY>` to the generation endpoint.
+
+## 3. Prepare application sources
+
+```bash
+chmod +x scripts/*.sh
+./scripts/prepare.sh
+```
+
+The script stages the upstream Llamabox Python files and information_extractor into the paths expected by `docker/Dockerfile.app`.
+
+Confirm that the staged helper contains bearer authentication support:
+
+```bash
+grep -n "LLAMA_API_KEY\|Authorization" scripts/helper.py
+```
+
+If this check fails, use an upstream Llamabox revision that includes the provider-neutral generation/authentication changes before building the application image.
+
+## 4. Download model assets
+
+```bash
+./scripts/download-models.sh
+./scripts/check-models.sh
+```
+
+If `scripts/check-models.sh` is not present in your checkout, validate the required files directly:
+
+```bash
+test -s models/nomic-embed-text-v1.5.gguf
+test -s models/bge-reranker-v2-m3-Q2_K.gguf
+test -s models/spanbert/pytorch_model.bin
+test -s models/spanbert/config.json
+```
+
+Granite is downloaded only when `GENERATION_BACKEND=granite`:
+
+```bash
+test -s models/granite-4.2-3b-Q6_K.gguf
+```
+
+## 5. Build and start the selected native generation runtime
+
+### AFM
+
+Set `GENERATION_BACKEND=afm` in `.env`.
+
+Terminal 1:
+
+```bash
+./scripts/start-generation.sh
+```
+
+Terminal 2:
+
+```bash
+./scripts/check-generation.sh
+./scripts/test-generation.sh
+```
+
+Expected checks:
+
+- `/model/info` responds successfully.
+- The model reports `available: true`.
+- The variant is exactly `AFM 3 Core Advanced`.
+- The completion request returns a non-empty JSON response.
+
+### Granite
+
+Set `GENERATION_BACKEND=granite` in `.env`.
+
+Build the Metal-enabled native runtime:
+
+```bash
+./scripts/build-granite-runtime.sh
+```
+
+Download Granite if not already present:
+
+```bash
+./scripts/download-models.sh
+```
+
+Terminal 1:
+
+```bash
+./scripts/start-generation.sh
+```
+
+Terminal 2:
+
+```bash
+./scripts/check-generation.sh
+./scripts/test-generation.sh
+```
+
+Expected checks:
+
+- `llama-server` starts without model-load errors.
+- `/health` responds successfully.
+- The completion request returns a non-empty JSON response.
+
+The Granite server is native macOS specifically to use Apple Metal. The Docker Linux llama.cpp image is used for embedding/reranking and is not the Metal generation runtime.
+
+## 6. Validate Compose configuration
+
+```bash
+docker compose config --quiet
+```
+
+If this fails, check `.env` for missing `NEO4J_PASSWORD` or `LLAMA_API_KEY`, and check YAML indentation.
+
+## 7. Clean rebuild Docker images
+
+This removes containers but preserves named volumes:
+
+```bash
+docker compose down
+docker compose build --no-cache
+docker compose up -d
+```
+
+Check startup:
+
+```bash
+docker compose ps
+```
+
+Wait until Redis, Neo4j, embed and rerank report healthy. Check API and worker logs:
+
+```bash
+docker compose logs --tail=200 api worker
+```
+
+If the application image fails to build, confirm that `scripts/*.py` and `vendor/information_extractor/` were created by `scripts/prepare.sh`.
+
+## 8. Test supporting services
+
+Redis:
+
+```bash
+docker compose exec redis redis-cli ping
+```
+
+Expected:
+
+```text
+PONG
+```
+
+Neo4j:
+
+```bash
+curl --fail --silent --show-error http://127.0.0.1:7474/
+```
+
+Embedding:
+
+```bash
+curl --fail --silent --show-error http://127.0.0.1:8001/health
+```
+
+Reranking:
+
+```bash
+curl --fail --silent --show-error http://127.0.0.1:8008/health
+```
+
+API:
+
+```bash
+curl --fail --silent --show-error http://127.0.0.1:5001/health
+```
+
+The exact API health payload depends on the upstream Llamabox revision; a successful HTTP response is the first check.
+
+## 9. Test Docker-to-native generation connectivity
+
+Run this from the API container. It verifies DNS/routing, endpoint availability and bearer authentication from inside Docker:
+
+```bash
+docker compose exec -T api python - << 'PY'
+import os
+import requests
+
+url = os.environ["LLAMA_SERVER"]
+key = os.environ["LLAMA_API_KEY"]
+
+response = requests.post(
+    url,
+    headers={"Authorization": f"Bearer {key}"},
+    json={
+        "prompt": "Reply with exactly: Docker to native generation OK",
+        "n_predict": 64,
+        "temperature": 0.0,
+    },
+    timeout=(10, 180),
+)
+response.raise_for_status()
+print(response.json())
+PY
+```
+
+If this returns HTTP 401, verify that `LLAMA_API_KEY` matches the native runtime's configured key. If it times out, verify that the native generation server is running on port 8090 and that Docker can resolve `host.docker.internal`.
+
+## 10. Run a RAG ingestion and search test
+
+Submit a small test snippet:
+
+```bash
+curl --fail --show-error \
+  -X POST http://127.0.0.1:5001/snippet \
+  -H "Content-Type: application/json" \
+  -d '[
+    {
+      "title": "Llamabox Backend Integration Test",
+      "url": "https://example.com/llamabox-backend-test",
+      "date": "2026-12-20",
+      "snippet": "This test document records that Llamabox supports selectable native generation backends, including Apple Foundation Models and IBM Granite 4.2 3B through llama.cpp."
+    }
+  ]'
+```
+
+Use the returned job identifier with the upstream `/job_status/<job_id>` endpoint, if provided by the API response:
+
+```bash
+curl --fail --show-error \
+  "http://127.0.0.1:5001/job_status/<JOB_ID>"
+```
+
+Then test contextual search:
+
+```bash
+curl --fail --show-error \
+  -X POST http://127.0.0.1:5001/search \
+  -H "Content-Type: application/json" \
+  -d '{"query":"Which generation backends does Llamabox support?"}'
+```
+
+The response should be grounded in the submitted snippet. If ingestion or search fails, inspect:
+
+```bash
+docker compose logs --tail=300 api worker embed rerank redis neo4j
+```
+
+## 11. Switch backends
+
+Stop the current native generation process with `Ctrl+C`.
+
+Change `GENERATION_BACKEND` in `.env`, then run the relevant setup:
+
+AFM:
+
+```bash
+./scripts/start-generation.sh
+```
+
+Granite:
+
+```bash
+./scripts/download-models.sh
+./scripts/build-granite-runtime.sh
+./scripts/start-generation.sh
+```
+
+The application image does not need rebuilding solely because the backend changes: both runtimes use the same `/completion` contract and host endpoint. Restart the API and worker if environment variables were changed:
+
+```bash
+docker compose up -d --force-recreate api worker
+```
+
+## 12. Stop services
+
+```bash
+docker compose down
+```
+
+This preserves Redis, Neo4j and application volumes.
+
+**Destructive reset — use only when you intentionally want to erase all persisted data:**
+
+```bash
+docker compose down -v
+```
+
+## Acceptance checklist
+
+- [ ] `.env` configured and excluded from Git.
+- [ ] Upstream Python scripts staged.
+- [ ] `helper.py` sends bearer authentication using `LLAMA_API_KEY`.
+- [ ] Shared embedding, reranking and SpanBERT assets exist.
+- [ ] Selected native generation runtime starts.
+- [ ] Selected backend health check passes.
+- [ ] Local generation test passes.
+- [ ] `docker compose config --quiet` passes.
+- [ ] Docker images build without cache.
+- [ ] Redis, Neo4j, embed, rerank, API and worker are healthy/running.
+- [ ] Docker-to-native generation request succeeds.
+- [ ] Snippet ingestion completes.
+- [ ] Contextual search returns an answer grounded in the test snippet.

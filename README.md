@@ -1,345 +1,245 @@
-# Llamabox Docker
+# Llamabox Docker — AFM and Granite generation
 
-A Docker Compose deployment of [Llamabox](https://github.com/rajatasusual/llamabox) for an Apple Silicon Mac, using Apple's native Foundation Models framework for text generation and containers for the supporting RAG services.
+Docker Compose deployment of [Llamabox](https://github.com/rajatasusual/llamabox), with a selectable native generation backend for Apple Silicon:
 
-The deployment uses a hybrid architecture:
+- **AFM** — Apple Foundation Models through the local Swift/Vapor adapter.
+- **Granite** — IBM Granite 4.2 3B Q6_K through a native macOS `llama.cpp` server built with Metal.
 
-- **Text generation:** AFM 3 Core Advanced through a native macOS Swift/Vapor server.
-- **Application and data services:** Docker Compose.
-- **Embeddings and reranking:** llama.cpp containers.
-- **Information extraction:** `information_extractor`, spaCy and SpanBERT.
-
-The AFM server is intentionally not containerised. Apple's Foundation Models framework is a native Apple-platform framework and is not available inside the Linux containers used by Docker Desktop.
+Redis, Neo4j, embedding, reranking, API and worker services remain in Docker. The generation runtime runs on the macOS host so both options can use the same host endpoint and the Granite option can use Apple Metal.
 
 ## Architecture
 
-```text
-                         Apple Silicon Mac
-                       macOS 27 or later*
-                                |
-                   Apple Foundation Models
-                       AFM 3 Core Advanced
-                                |
-                       Swift / Vapor server
-                       127.0.0.1:8090
-                                |
-                      Docker host gateway
-                    host.docker.internal:8090
-                                |
-                 +--------------+--------------+
-                 |                             |
-           Llamabox API                  Llamabox Worker
-                 |                             |
-                 +--------------+--------------+
-                                |
-                    Redis Stack / Neo4j
-                                |
-                    +-----------+-----------+
-                    |                       |
-              Embedding service        Reranking service
-                llama.cpp                llama.cpp
+| Component | Runtime | Purpose |
+|---|---|---|
+| API | Docker | Flask HTTP API |
+| Worker | Docker | Redis Queue document processing |
+| Redis Stack | Docker | Vector search and job queue |
+| Neo4j | Docker | Entities and relationships |
+| Embed | Docker / llama.cpp | Nomic embeddings |
+| Rerank | Docker / llama.cpp | BGE reranking |
+| Generation | Native macOS | AFM or Granite, selected in `.env` |
+
+**Apple Metal note:** Docker Desktop runs Linux containers in a Linux VM. The `embed` and `rerank` containers use the Linux CPU build of llama.cpp. Granite generation is built and run natively on macOS with Metal enabled. AFM also runs natively on macOS.
+
+## Requirements
+
+- Apple Silicon Mac for the native AFM or Metal Granite configurations.
+- macOS and Xcode Command Line Tools.
+- Swift toolchain compatible with the `afm-server/Package.swift` deployment target.
+- Docker Desktop with Docker Compose v2.
+- Git, CMake, Ninja, a C/C++ toolchain and `curl`.
+- Adequate disk space for the application, model files and Docker images.
+
+Install the Apple build tools if required:
+
+```bash
+xcode-select --install
 ```
 
-*The current AFM server implementation explicitly requires macOS 27 or later. Confirm that this OS version and the AFM 3 Core Advanced variant are available on the target machine before deployment.*
+Install CMake and Ninja if they are not already available:
 
-### Services
+```bash
+brew install cmake ninja
+```
 
-| Service | Runtime | Purpose |
-|---|---|---|
-| AFM Server | Native macOS | Text generation using AFM 3 Core Advanced |
-| API | Docker | Flask API for ingestion and search |
-| Worker | Docker | Asynchronous document processing |
-| Redis Stack | Docker | Vector search and job queue |
-| Neo4j | Docker | Entity and relationship graph |
-| Embed | Docker / llama.cpp | Nomic text embeddings |
-| Rerank | Docker / llama.cpp | BGE reranking |
-| Information Extractor | Docker / Python | Named entity and relationship extraction |
+AFM availability is determined by the installed macOS/Foundation Models environment. The AFM adapter's `/model/info` endpoint is the authoritative runtime check.
 
-The Docker application reaches AFM using `http://host.docker.internal:8090/completion`. The embedding and reranking services remain on the Docker network.
+## Select the generation backend
 
-## Repositories
+Copy the sample configuration:
 
-- [Llamabox](https://github.com/rajatasusual/llamabox): RAG application and pipeline.
-- [information_extractor](https://github.com/rajatasusual/information_extractor): Information extraction library.
+```bash
+cp .env.example .env
+```
 
-## Prerequisites
+Set `GENERATION_BACKEND` in `.env`:
 
-### Hardware and operating system
+```dotenv
+GENERATION_BACKEND=afm
+```
 
-- Apple Silicon Mac.
-- macOS 27 or later, as required by the current AFM server code.
-- AFM 3 Core Advanced available through Apple's Foundation Models framework.
-- Sufficient unified memory and disk space for the model and supporting services.
+or:
 
-### Software
+```dotenv
+GENERATION_BACKEND=granite
+```
 
-- Xcode Command Line Tools and a compatible Swift toolchain.
-- Docker Desktop with Docker Compose v2.
-- Git, curl and Python 3.
+Set strong values for `NEO4J_PASSWORD` and `LLAMA_API_KEY`. For AFM, set `AFM_API_KEY` to the same secret as `LLAMA_API_KEY`, because the native AFM adapter and the application authenticate using those respective variables.
 
-Foundation Models availability can depend on device, OS, language, region and Apple Intelligence configuration. The AFM server checks availability and the required model variant at startup; a successful Docker build does not prove that AFM is available.
+Both backends listen on port `8090` by default. The Docker application calls:
+
+```text
+http://host.docker.internal:8090/completion
+```
+
+Do not start both generation backends on the same port simultaneously.
+
+## Initial preparation
+
+Make scripts executable:
+
+```bash
+chmod +x scripts/*.sh
+```
+
+Stage the upstream application scripts and information extractor:
+
+```bash
+./scripts/prepare.sh
+```
+
+The preparation script uses temporary Git checkouts and copies the required source files into the working tree. It does not maintain a nested upstream Git checkout, avoiding the dirty-submodule checkout issue. The selected upstream `helper.py` must support `LLAMA_API_KEY` bearer authentication.
+
+Download the shared embedding/reranking and extraction assets, plus Granite only if Granite is selected:
+
+```bash
+./scripts/download-models.sh
+```
+
+The Granite model is downloaded from the specified IBM Granite GGUF repository:
+
+`granite-4.2-3b-Q6_K.gguf`
+
+AFM selection skips the Granite download.
+
+## Build and start the generation backend
+
+### Option A — AFM
+
+Set:
+
+```dotenv
+GENERATION_BACKEND=afm
+```
+
+Start the native server in a terminal and leave it running:
+
+```bash
+./scripts/start-generation.sh
+```
+
+In a second terminal:
+
+```bash
+./scripts/check-generation.sh
+./scripts/test-generation.sh
+```
+
+The AFM adapter must report `AFM 3 Core Advanced` as the available variant.
+
+### Option B — Granite 4.2 3B Q6_K
+
+Set:
+
+```dotenv
+GENERATION_BACKEND=granite
+```
+
+Build the native Metal-enabled llama.cpp server:
+
+```bash
+./scripts/build-granite-runtime.sh
+```
+
+Download the Granite GGUF and shared RAG models if not already present:
+
+```bash
+./scripts/download-models.sh
+```
+
+Start the native Granite server:
+
+```bash
+./scripts/start-generation.sh
+```
+
+In a second terminal:
+
+```bash
+./scripts/check-generation.sh
+./scripts/test-generation.sh
+```
+
+The initial Granite context size is 8192 tokens. Adjust `GRANITE_CONTEXT_SIZE`, `GRANITE_GPU_LAYERS` and `GRANITE_THREADS` in `.env` after measuring memory use and latency on the target Mac.
+
+## Build and start Docker services
+
+Once the generation endpoint is running and its test succeeds:
+
+```bash
+docker compose config --quiet
+docker compose build --no-cache
+docker compose up -d
+docker compose ps
+```
+
+The generation endpoint is external to Compose, so Compose does not start or select AFM/Granite itself. `GENERATION_BACKEND` and `LLAMA_SERVER` are passed to the application, while the native generation runtime is started separately.
+
+## Local endpoints
+
+| Service | Endpoint |
+|---|---|
+| Application API | `http://127.0.0.1:5001` |
+| Neo4j Browser | `http://127.0.0.1:7474` |
+| Embedding server | `http://127.0.0.1:8001` |
+| Reranking server | `http://127.0.0.1:8008` |
+| Native generation health/info | `http://127.0.0.1:8090` |
+
+## Common operations
+
+```bash
+docker compose ps
+docker compose logs -f api worker
+docker compose logs -f redis neo4j embed rerank
+docker compose restart api worker
+docker compose down
+```
+
+`docker compose down` preserves named volumes. Do not use `docker compose down -v` unless you intend to delete Redis, Neo4j and application data.
+
+## Security
+
+- Keep `.env` out of Git.
+- Use strong, unique secrets.
+- Host-published Docker services bind to loopback.
+- The native generation server binds to `0.0.0.0` so Docker Desktop containers can reach it through `host.docker.internal`; protect it with the configured API key and host firewall.
+- Do not expose port `8090` directly to an untrusted network.
+- Model directories are mounted read-only into the embedding/reranking containers.
+
+## Reproducibility
+
+Set `LLAMA_CPP_REF` and `LLAMA_CPP_DOCKER_REF` to reviewed immutable llama.cpp commit SHAs for repeatable builds. The sample uses `b5046` as a starting reference to align with the existing project configuration. Pin upstream Llamabox and information_extractor refs before production use.
+
+Model downloads currently use upstream `main`/`master` URLs. For reproducible releases, pin Hugging Face/Git revisions and validate SHA-256 checksums.
 
 ## Project structure
 
 ```text
-llamabox_docker/
-├── .env.example
-├── .gitignore
-├── compose.yaml
-├── README.md
+.
 ├── afm-server/
-│   ├── Package.swift
-│   └── Sources/AFMServer/main.swift
 ├── docker/
 │   ├── Dockerfile.app
 │   └── Dockerfile.llama
 ├── scripts/
 │   ├── prepare.sh
 │   ├── download-models.sh
-│   ├── check-models.sh
-│   ├── check-afm.sh
-│   ├── start-afm.sh
-│   ├── test-afm.sh
-│   └── dummytest.sh
-└── models/
-    └── .gitkeep
+│   ├── build-granite-runtime.sh
+│   ├── start-generation.sh
+│   ├── check-generation.sh
+│   └── test-generation.sh
+├── models/
+├── vendor/
+│   └── information_extractor/
+├── compose.yaml
+├── .env.example
+├── README.md
+└── BUILD_AND_TEST.md
 ```
-
-The `models/` directory is populated locally and should not be committed.
-
-## Initial setup
-
-### 1. Configure environment
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` and set unique, strong values for `NEO4J_PASSWORD` and `AFM_API_KEY`.
-
-Generate a key, for example:
-
-```bash
-openssl rand -hex 32
-```
-
-Do not commit `.env`, model weights or local runtime data.
-
-### 2. Prepare application dependencies
-
-```bash
-chmod +x scripts/*.sh
-./scripts/prepare.sh
-```
-
-This stages the Llamabox application scripts and the `information_extractor` source used by the application image.
-
-### 3. Download supporting models
-
-```bash
-./scripts/download-models.sh
-./scripts/check-models.sh
-```
-
-The deployment uses the following model assets:
-
-| Model | Purpose | Runtime |
-|---|---|---|
-| AFM 3 Core Advanced | Text generation | Native macOS; supplied by Foundation Models |
-| Nomic Embed Text v1.5 GGUF | Embeddings | llama.cpp container |
-| BGE Reranker v2-m3 GGUF | Reranking | llama.cpp container |
-| SpanBERT | Relationship extraction | Python worker |
-| `en_core_web_md` | NLP / named entity recognition | Installed in application image |
-
-AFM is not downloaded as a GGUF file. Granite is no longer part of this deployment.
-
-### 4. Start and verify the native AFM server
-
-In terminal 1:
-
-```bash
-./scripts/start-afm.sh
-```
-
-The script checks that it is running on macOS, loads `.env`, builds the Swift server in release mode and starts it.
-
-In terminal 2:
-
-```bash
-./scripts/check-afm.sh
-./scripts/test-afm.sh
-```
-
-The model check verifies that AFM is available and reports the active variant. The completion test sends a bearer-authenticated request.
-
-Keep the AFM process running while using Llamabox. The server listens on the configured host and port; the default is `0.0.0.0:8090` so Docker Desktop containers can reach it through the host gateway.
-
-### 5. Build and start Docker services
-
-```bash
-docker compose config
-docker compose build
-docker compose up -d
-docker compose ps
-```
-
-The API and worker depend on healthy Redis, Neo4j, embedding and reranking services. AFM is a host process and is not managed by Compose.
-
-## Local endpoints
-
-| Service | Host endpoint |
-|---|---|
-| AFM inference | `http://127.0.0.1:8090` |
-| Llamabox API | `http://127.0.0.1:5001` |
-| Embedding server | `http://127.0.0.1:8001` |
-| Reranking server | `http://127.0.0.1:8008` |
-| Neo4j Browser | `http://127.0.0.1:7474` |
-
-AFM endpoints:
-
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/health` | GET | AFM health and model context size |
-| `/model/info` | GET | Model availability and variant |
-| `/completion` | POST | Generate a completion; requires bearer authentication |
-
-The Docker application uses `host.docker.internal` to reach the AFM host service. The host-side `AFM_URL` used by the shell test scripts defaults to `http://127.0.0.1:8090`.
-
-## API capabilities
-
-The underlying Llamabox API exposes:
-
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/health` | GET | API and queue health |
-| `/snippet` | POST | Submit snippets for asynchronous processing |
-| `/page` | POST | Submit page data |
-| `/job_status/<job_id>` | GET | Retrieve job status |
-| `/failed_jobs` | GET | List failed jobs |
-| `/rsearch` | POST | Redis vector search |
-| `/nsearch` | POST | Neo4j-enriched search |
-| `/search` | POST | Contextual search and answer generation |
-
-## Common operations
-
-Start services:
-
-```bash
-docker compose up -d
-```
-
-Rebuild and restart:
-
-```bash
-docker compose up -d --build
-```
-
-View status and logs:
-
-```bash
-docker compose ps
-docker compose logs -f
-```
-
-Stop services:
-
-```bash
-docker compose down
-```
-
-Named Docker volumes preserve application and database data when services are stopped.
-
-**Warning:** `docker compose down -v` deletes named volumes, including Redis, Neo4j and application data.
-
-## Configuration and reproducibility
-
-Important settings include:
-
-| Variable | Purpose |
-|---|---|
-| `NEO4J_PASSWORD` | Neo4j authentication |
-| `AFM_API_KEY` | Bearer key shared by AFM server and Docker application |
-| `AFM_HOST` / `AFM_PORT` | Native AFM server bind address |
-| `AFM_URL` | Host-local URL used by AFM test scripts |
-| `LLAMA_SERVER` | Completion endpoint consumed by upstream Llamabox |
-| `INFORMATION_EXTRACTOR_REF` | Reviewed extractor Git revision |
-
-The Compose configuration maps `AFM_API_KEY` into the application container as `LLAMA_API_KEY`, which is the generic inference-client credential used by the upstream integration patch.
-
-For repeatable builds, use reviewed immutable Git commit SHAs rather than moving branch references. Model downloads should also be pinned to upstream revisions and validated using SHA-256 checksums before production use.
-
-## Security
-
-- Host-published Docker services bind to loopback by default.
-- Redis is not published on the host network.
-- Neo4j authentication is enabled.
-- Model directories are mounted read-only.
-- AFM `/completion` requires bearer-token authentication.
-- Do not expose the AFM server, application API or databases directly to the public internet.
-- `AFM_HOST=0.0.0.0` is used so Docker Desktop can reach the host service; restrict access with macOS firewall/network controls as appropriate.
-
-The AFM API key is a shared secret. Keep `.env` private and rotate the key if it is exposed.
-
-## Troubleshooting
-
-### AFM server refuses to start
-
-Run:
-
-```bash
-./scripts/check-afm.sh
-```
-
-Check that the host OS meets the version requirement, Foundation Models is available, and the reported variant is exactly `AFM 3 Core Advanced`.
-
-### Docker cannot reach AFM
-
-Check that the native AFM server is running and listening on port 8090. From the host, test:
-
-```bash
-curl http://127.0.0.1:8090/model/info
-```
-
-Then inspect the application container configuration:
-
-```bash
-docker compose config
-docker compose logs -f api worker
-```
-
-Confirm that the completion URL uses `host.docker.internal:8090`, not `localhost:8090` from inside the container.
-
-### AFM returns 401
-
-Ensure the `AFM_API_KEY` in `.env` matches the key loaded by the native AFM process. Restart the AFM server after changing `.env`, and recreate the application containers after changing Compose environment values:
-
-```bash
-docker compose up -d --force-recreate api worker
-```
-
-### Supporting model services are unhealthy
-
-Check the downloaded files and inspect the relevant service logs:
-
-```bash
-./scripts/check-models.sh
-docker compose logs -f embed rerank
-```
-
-## Current limitations
-
-- Text generation depends on native Apple Foundation Models availability.
-- The current Swift implementation requires AFM 3 Core Advanced and macOS 27 or later.
-- AFM is outside Docker Compose; its lifecycle must be managed separately.
-- Embeddings and reranking continue to use llama.cpp.
-- The AFM adapter's stop-string handling is post-generation truncation, not token-level stopping.
-- Model download URLs and dependency revisions need immutable pinning and checksums for fully reproducible builds.
-- End-to-end behaviour must be validated on the target Mac.
 
 ## Upstream projects
 
 - [Llamabox](https://github.com/rajatasusual/llamabox)
 - [Information Extractor](https://github.com/rajatasusual/information_extractor)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
-- [Redis Stack](https://redis.io/)
-- [Neo4j](https://neo4j.com/)
+- [IBM Granite 4.2 3B GGUF](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF)
+- [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels)

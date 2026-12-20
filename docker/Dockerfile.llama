@@ -1,5 +1,9 @@
+# Linux runtime for the embedding and reranking services only.
+# Apple Metal is not available inside Docker Desktop's Linux VM.
+ARG LLAMA_CPP_REF=b5046
 FROM ubuntu:24.04 AS build
 
+ARG LLAMA_CPP_REF
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -10,6 +14,7 @@ RUN apt-get update \
 WORKDIR /src
 RUN git clone https://github.com/ggml-org/llama.cpp.git \
     && cd llama.cpp \
+    && git checkout "${LLAMA_CPP_REF}" \
     && git submodule update --init --recursive
 
 WORKDIR /src/llama.cpp
@@ -19,6 +24,7 @@ RUN cmake -S . -B build -G Ninja \
        -DLLAMA_BUILD_EXAMPLES=ON \
        -DLLAMA_BUILD_SERVER=ON \
        -DLLAMA_CURL=OFF \
+       -DGGML_METAL=OFF \
     && cmake --build build --config Release --target llama-server -j 4
 
 FROM ubuntu:24.04

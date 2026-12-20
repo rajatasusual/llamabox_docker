@@ -7,11 +7,10 @@ x-app-environment: &app-environment
   NEO4J_USERNAME: neo4j
   EMBEDDING_SERVER: http://embed:8000/embedding
   RERANK_SERVER: http://rerank:8008/rerank
-  LLAMA_SERVER: http://host.docker.internal:8090/completion
-  AFM_API_KEY: ${AFM_API_KEY:?Set AFM_API_KEY in .env}
-  LLAMA_API_KEY: ${AFM_API_KEY:?Set AFM_API_KEY in .env}
-  LLAMA_TIMEOUT_CONNECT: "10"
-  LLAMA_TIMEOUT_READ: "180"
+  # Both selectable generation runtimes run natively on the macOS host.
+  LLAMA_SERVER: ${LLAMA_SERVER:-http://host.docker.internal:8090/completion}
+  LLAMA_API_KEY: ${LLAMA_API_KEY:?Set LLAMA_API_KEY in .env}
+  GENERATION_BACKEND: ${GENERATION_BACKEND:-afm}
 
 x-app-service: &app-service
   build:
@@ -71,12 +70,14 @@ services:
       retries: 20
       start_period: 30s
 
-  # llama.cpp is retained only for embedding and reranking. It no longer
-  # hosts the text-generation model.
+  # Linux containers on Docker Desktop do not use Apple Metal.
+  # These llama.cpp services are for embedding/reranking only.
   embed:
     build:
       context: .
       dockerfile: docker/Dockerfile.llama
+      args:
+        LLAMA_CPP_REF: ${LLAMA_CPP_DOCKER_REF:-b5046}
     image: llamabox-llama-services:local
     restart: unless-stopped
     command:

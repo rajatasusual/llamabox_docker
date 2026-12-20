@@ -2,59 +2,60 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENDOR="$ROOT/vendor"
-RUNTIME_SCRIPTS="$ROOT/scripts"
+cd "$ROOT"
 
-mkdir -p "$VENDOR" "$RUNTIME_SCRIPTS"
-
+LLAMABOX_REPO="${LLAMABOX_REPO:-https://github.com/rajatasusual/llamabox.git}"
 LLAMABOX_REF="${LLAMABOX_REF:-master}"
-INFORMATION_EXTRACTOR_REF="${INFORMATION_EXTRACTOR_REF:-master}"
+EXTRACTOR_REPO="${EXTRACTOR_REPO:-https://github.com/rajatasusual/information_extractor.git}"
+EXTRACTOR_REF="${INFORMATION_EXTRACTOR_REF:-master}"
 
-clone_or_update() {
-  local repo_dir="$1"
-  local repo_url="$2"
-  local ref="$3"
-
-  if [[ ! -d "$repo_dir/.git" ]]; then
-    GIT_LFS_SKIP_SMUDGE=1 git clone "$repo_url" "$repo_dir"
-  fi
-
-  git -C "$repo_dir" fetch --depth 1 origin "$ref"
-  git -C "$repo_dir" checkout --detach FETCH_HEAD
+TMP="$(mktemp -d)"
+cleanup() {
+  rm -rf "$TMP"
 }
+trap cleanup EXIT INT TERM
 
-clone_or_update \
-  "$VENDOR/llamabox" \
-  "https://github.com/rajatasusual/llamabox.git" \
-  "$LLAMABOX_REF"
+echo "Fetching Llamabox source at ${LLAMABOX_REF}..."
+git clone --depth 1 --single-branch --branch "$LLAMABOX_REF" \
+  "$LLAMABOX_REPO" "$TMP/llamabox"
 
-clone_or_update \
-  "$VENDOR/information_extractor" \
-  "https://github.com/rajatasusual/information_extractor.git" \
-  "$INFORMATION_EXTRACTOR_REF"
+if [[ ! -d "$TMP/llamabox/scripts" ]]; then
+  echo "Upstream Llamabox checkout has no scripts directory." >&2
+  exit 1
+fi
 
-# Seed the local runtime scripts only when absent. Existing local changes to
-# helper.py/http-server.py/worker.py are preserved and remain git-ignored.
-shopt -s nullglob
-for source in "$VENDOR/llamabox"/scripts/*.py; do
-  target="$RUNTIME_SCRIPTS/$(basename "$source")"
-  if [[ ! -e "$target" ]]; then
-    cp "$source" "$target"
-    echo "Seeded $target"
-  fi
-done
-shopt -u nullglob
+mkdir -p "$ROOT/scripts"
+find "$ROOT/scripts" -maxdepth 1 -type f -name '*.py' -delete
+cp "$TMP"/llamabox/scripts/*.py "$ROOT/scripts/"
 
-test -f "$VENDOR/information_extractor/information_extractor/pipeline.py"
-test -f "$VENDOR/information_extractor/information_extractor/iecode/spanbert.py"
-test -f "$VENDOR/information_extractor/information_extractor/iecode/rel_extractor.py"
-test -f "$RUNTIME_SCRIPTS/http-server.py"
-test -f "$RUNTIME_SCRIPTS/helper.py"
-test -f "$RUNTIME_SCRIPTS/worker.py"
+if [[ ! -f "$ROOT/scripts/helper.py" ]]; then
+  echo "Expected scripts/helper.py was not staged." >&2
+  exit 1
+fi
 
-printf '%s\n' "$(git -C "$VENDOR/llamabox" rev-parse HEAD)" > "$ROOT/.llamabox-commit"
-printf '%s\n' "$(git -C "$VENDOR/information_extractor" rev-parse HEAD)" > "$ROOT/.information-extractor-commit"
+if ! grep -q 'LLAMA_API_KEY' "$ROOT/scripts/helper.py"; then
+  echo "The selected upstream helper.py does not support LLAMA_API_KEY bearer authentication." >&2
+  echo "Use an upstream revision containing the AFM/Granite authentication changes." >&2
+  exit 1
+fi
 
-echo "Deployment source prepared."
-echo "Llamabox commit: $(cat "$ROOT/.llamabox-commit")"
-echo "information_extractor commit: $(cat "$ROOT/.information-extractor-commit")"
+echo "Fetching information_extractor at ${EXTRACTOR_REF}..."
+echo "Git LFS smudge is disabled: large model binaries are downloaded separately."
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --single-branch --branch "$EXTRACTOR_REF" \
+  "$EXTRACTOR_REPO" "$TMP/information_extractor"
+
+rm -rf "$ROOT/vendor/information_extractor"
+mkdir -p "$ROOT/vendor"
+cp -R "$TMP/information_extractor" "$ROOT/vendor/information_extractor"
+
+# The extractor repository tracks SpanBERT weights with Git LFS (hundreds of MB).
+# The project downloads the runtime weights separately into models/spanbert.
+# Remove the LFS pointer from the vendored source tree to avoid treating it as a model.
+rm -f "$ROOT/vendor/information_extractor/assets/pretrained_spanbert/pytorch_model.bin"
+
+echo
+echo "Preparation complete."
+echo "Llamabox scripts staged in ./scripts/"
+echo "information_extractor source staged in ./vendor/information_extractor/"
+echo "SpanBERT weights must be downloaded separately by scripts/download-models.sh."
+echo "Temporary Git checkouts have been removed."
