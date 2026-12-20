@@ -7,7 +7,8 @@ x-app-environment: &app-environment
   NEO4J_USERNAME: neo4j
   EMBEDDING_SERVER: http://embed:8000/embedding
   RERANK_SERVER: http://rerank:8008/rerank
-  LLAMA_SERVER: http://llama:8080/completion
+  LLAMA_SERVER: http://host.docker.internal:8090/completion
+  AFM_API_KEY: ${AFM_API_KEY:?Set AFM_API_KEY in .env}
 
 x-app-service: &app-service
   build:
@@ -22,8 +23,6 @@ x-app-service: &app-service
     redis:
       condition: service_healthy
     neo4j:
-      condition: service_healthy
-    llama:
       condition: service_healthy
     embed:
       condition: service_healthy
@@ -69,40 +68,15 @@ services:
       retries: 20
       start_period: 30s
 
-  llama:
+  # llama.cpp is retained only for embedding and reranking. It no longer
+  # hosts the text-generation model.
+  embed:
     build:
       context: .
       dockerfile: docker/Dockerfile.llama
       args:
         LLAMA_CPP_REF: ${LLAMA_CPP_REF:-b5046}
-    image: llamabox-llama:local
-    restart: unless-stopped
-    command:
-      - -m
-      - /models/granite-4.2-3b-Q6_K.gguf
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - -t
-      - "4"
-      - -c
-      - "8192"
-      - --no-webui
-    volumes:
-      - ./models:/models:ro
-    ports:
-      - "127.0.0.1:8080:8080"
-    mem_limit: 4g
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 120s
-
-  embed:
-    image: llamabox-llama:local
+    image: llamabox-llama-services:local
     restart: unless-stopped
     command:
       - --embedding
@@ -129,7 +103,7 @@ services:
       start_period: 120s
 
   rerank:
-    image: llamabox-llama:local
+    image: llamabox-llama-services:local
     restart: unless-stopped
     command:
       - -m

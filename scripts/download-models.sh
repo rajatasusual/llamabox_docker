@@ -27,12 +27,9 @@ download() {
   fi
 }
 
-# These URLs currently use moving upstream refs. Pin model revisions and add
-# SHA-256 verification before treating this as a reproducible release process.
-download \
-  "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/main/granite-4.2-3b-Q6_K.gguf" \
-  "$MODELS_DIR/granite-4.2-3b-Q6_K.gguf"
-
+# Granite is intentionally no longer downloaded. Text generation is provided
+# by the native macOS AFM server. llama.cpp remains for embeddings/reranking.
+# Pin model revisions and add SHA-256 verification before production releases.
 download \
   "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_S.gguf" \
   "$MODELS_DIR/nomic-embed-text-v1.5.gguf"
@@ -50,6 +47,4 @@ download \
   "$SPANBERT_DIR/config.json"
 
 echo
-echo "All required model files downloaded or already present."
-echo "GGUF models: $MODELS_DIR"
-echo "SpanBERT files: $SPANBERT_DIR"
+echo "All required non-generation model files downloaded or already present."
