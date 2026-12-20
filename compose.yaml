@@ -9,6 +9,9 @@ x-app-environment: &app-environment
   RERANK_SERVER: http://rerank:8008/rerank
   LLAMA_SERVER: http://host.docker.internal:8090/completion
   AFM_API_KEY: ${AFM_API_KEY:?Set AFM_API_KEY in .env}
+  LLAMA_API_KEY: ${AFM_API_KEY:?Set AFM_API_KEY in .env}
+  LLAMA_TIMEOUT_CONNECT: "10"
+  LLAMA_TIMEOUT_READ: "180"
 
 x-app-service: &app-service
   build:
@@ -74,8 +77,6 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.llama
-      args:
-        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-b5046}
     image: llamabox-llama-services:local
     restart: unless-stopped
     command:
