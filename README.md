@@ -5,7 +5,7 @@ Docker Compose deployment of [Llamabox](https://github.com/rajatasusual/llamabox
 - **AFM** — Apple Foundation Models through the local Swift/Vapor adapter.
 - **Granite** — IBM Granite 4.2 3B Q6_K through a native macOS `llama.cpp` server built with Metal.
 
-Redis, Neo4j, embedding, reranking, API and worker services remain in Docker. The generation runtime runs on the macOS host so both options can use the same host endpoint and the Granite option can use Apple Metal.
+Redis, Neo4j, embedding, reranking, API and worker services remain in Docker. The generation runtime runs natively on macOS. AFM is managed as a per-user `launchd` LaunchAgent, so it starts at user login and is restarted by macOS if its process exits. Granite remains manually managed through the existing generation script unless you add a separate service manager for it.
 
 ## Architecture
 
@@ -17,20 +17,22 @@ Redis, Neo4j, embedding, reranking, API and worker services remain in Docker. Th
 | Neo4j | Docker | Entities and relationships |
 | Embed | Docker / llama.cpp | Nomic embeddings |
 | Rerank | Docker / llama.cpp | BGE reranking |
-| Generation | Native macOS | AFM or Granite, selected in `.env` |
+| AFM generation | Native macOS / launchd | Apple Foundation Models |
+| Granite generation | Native macOS process | llama.cpp with Metal |
 
-**Apple Metal note:** Docker Desktop runs Linux containers in a Linux VM. The `embed` and `rerank` containers use the Linux CPU build of llama.cpp. Granite generation is built and run natively on macOS with Metal enabled. AFM also runs natively on macOS.
+**Apple Metal note:** Docker Desktop runs Linux containers in a Linux VM. The `embed` and `rerank` containers use the Linux CPU build of llama.cpp. Granite generation is built and run natively on macOS with Metal enabled. AFM also runs natively on macOS because it uses Apple's Foundation Models framework.
 
 ## Requirements
 
-- Apple Silicon Mac for the native AFM or Metal Granite configurations.
-- macOS and Xcode Command Line Tools.
-- Swift toolchain compatible with the `afm-server/Package.swift` deployment target.
+- Apple Silicon Mac for native AFM or Metal Granite configurations.
+- macOS version and Foundation Models availability compatible with the AFM adapter. The current `afm-server/Package.swift` declares a macOS 27.0 deployment target and Swift tools 6.2; confirm the target environment supports these requirements.
+- Xcode Command Line Tools and a compatible Swift toolchain.
 - Docker Desktop with Docker Compose v2.
-- Git, CMake, Ninja, a C/C++ toolchain and `curl`.
-- Adequate disk space for the application, model files and Docker images.
+- Git, CMake, Ninja, a C/C++ toolchain and `curl` for the Granite build.
+- Python 3 for generating the LaunchAgent plist.
+- Adequate disk space for application, model files and Docker images.
 
-Install the Apple build tools if required:
+Install Apple build tools if required:
 
 ```bash
 xcode-select --install
@@ -66,7 +68,7 @@ GENERATION_BACKEND=granite
 
 Set strong values for `NEO4J_PASSWORD` and `LLAMA_API_KEY`. For AFM, set `AFM_API_KEY` to the same secret as `LLAMA_API_KEY`, because the native AFM adapter and the application authenticate using those respective variables.
 
-Both backends listen on port `8090` by default. The Docker application calls:
+Use a shell-safe secret value if your local scripts source `.env` (for example, a long hexadecimal or alphanumeric value). Both backends listen on port `8090` by default. The Docker application calls:
 
 ```text
 http://host.docker.internal:8090/completion
@@ -88,7 +90,7 @@ Stage the upstream application scripts and information extractor:
 ./scripts/prepare.sh
 ```
 
-The preparation script uses temporary Git checkouts and copies the required source files into the working tree. It does not maintain a nested upstream Git checkout, avoiding the dirty-submodule checkout issue. The selected upstream `helper.py` must support `LLAMA_API_KEY` bearer authentication.
+The preparation script uses temporary Git checkouts and copies the required source files into the working tree. It does not maintain a nested upstream Git checkout. The selected upstream `helper.py` must support `LLAMA_API_KEY` bearer authentication.
 
 Download the shared embedding/reranking and extraction assets, plus Granite only if Granite is selected:
 
@@ -104,7 +106,7 @@ AFM selection skips the Granite download.
 
 ## Build and start the generation backend
 
-### Option A — AFM
+### Option A — AFM (recommended: launchd-managed)
 
 Set:
 
@@ -112,20 +114,52 @@ Set:
 GENERATION_BACKEND=afm
 ```
 
-Start the native server in a terminal and leave it running:
+Install the AFM service from the repository root:
 
 ```bash
-./scripts/start-generation.sh
+./scripts/install-afm-service.sh
 ```
 
-In a second terminal:
+The installer:
+
+1. Verifies that it is running on Apple Silicon macOS.
+2. Builds `afm-server` in release mode.
+3. Generates `~/Library/LaunchAgents/com.rajatasusual.afm-server.plist` with absolute paths and the AFM environment.
+4. Registers and starts the per-user LaunchAgent.
+5. Waits for `/health` and prints `/model/info`.
+
+No terminal needs to remain open. The LaunchAgent starts when the macOS user logs in. `KeepAlive` asks launchd to restart the process if it exits.
+
+Check the service:
 
 ```bash
-./scripts/check-generation.sh
-./scripts/test-generation.sh
+./scripts/status-afm-service.sh
 ```
 
-The AFM adapter must report `AFM 3 Core Advanced` as the available variant.
+Restart it:
+
+```bash
+./scripts/restart-afm-service.sh
+```
+
+View logs:
+
+```bash
+tail -f ~/Library/Logs/Llamabox/afm-server.log
+tail -f ~/Library/Logs/Llamabox/afm-server-error.log
+```
+
+Uninstall the LaunchAgent:
+
+```bash
+./scripts/uninstall-afm-service.sh
+```
+
+Uninstalling removes the LaunchAgent registration and plist. It does not delete the repository, models, logs or Docker volumes.
+
+**Configuration changes:** If `AFM_HOST`, `AFM_PORT` or `AFM_API_KEY` changes in `.env`, rerun `./scripts/install-afm-service.sh`. The installer regenerates the plist and restarts the service. A simple restart does not reload the plist's environment.
+
+The AFM adapter must report `available: true` and `AFM 3 Core Advanced` from `/model/info`.
 
 ### Option B — Granite 4.2 3B Q6_K
 
@@ -147,7 +181,7 @@ Download the Granite GGUF and shared RAG models if not already present:
 ./scripts/download-models.sh
 ```
 
-Start the native Granite server:
+Start the native Granite server in a terminal:
 
 ```bash
 ./scripts/start-generation.sh
@@ -162,9 +196,11 @@ In a second terminal:
 
 The initial Granite context size is 8192 tokens. Adjust `GRANITE_CONTEXT_SIZE`, `GRANITE_GPU_LAYERS` and `GRANITE_THREADS` in `.env` after measuring memory use and latency on the target Mac.
 
+Granite is not installed as a launchd service by this AFM service bundle; its lifecycle remains as described above.
+
 ## Build and start Docker services
 
-Once the generation endpoint is running and its test succeeds:
+Once the selected generation endpoint is healthy and its test succeeds:
 
 ```bash
 docker compose config --quiet
@@ -173,7 +209,9 @@ docker compose up -d
 docker compose ps
 ```
 
-The generation endpoint is external to Compose, so Compose does not start or select AFM/Granite itself. `GENERATION_BACKEND` and `LLAMA_SERVER` are passed to the application, while the native generation runtime is started separately.
+The generation endpoint is external to Compose, so Compose does not start or select AFM/Granite itself. `GENERATION_BACKEND` and `LLAMA_SERVER` are passed to the application, while the native generation runtime is managed separately.
+
+For AFM, install and verify the LaunchAgent before starting the application stack. Docker Compose does not currently have a health-gated dependency on the host AFM service.
 
 ## Local endpoints
 
@@ -187,6 +225,8 @@ The generation endpoint is external to Compose, so Compose does not start or sel
 
 ## Common operations
 
+Docker:
+
 ```bash
 docker compose ps
 docker compose logs -f api worker
@@ -195,20 +235,30 @@ docker compose restart api worker
 docker compose down
 ```
 
+AFM LaunchAgent:
+
+```bash
+./scripts/status-afm-service.sh
+./scripts/restart-afm-service.sh
+tail -f ~/Library/Logs/Llamabox/afm-server-error.log
+```
+
 `docker compose down` preserves named volumes. Do not use `docker compose down -v` unless you intend to delete Redis, Neo4j and application data.
 
-## Security
+## Security and operational notes
 
 - Keep `.env` out of Git.
-- Use strong, unique secrets.
+- Use strong, unique secrets. The AFM installer embeds `AFM_API_KEY` in the generated plist; the plist is created with mode `600` under the user's `~/Library/LaunchAgents`.
+- The LaunchAgent runs in the logged-in user's GUI domain. It starts at user login, not at machine boot before login. This is intentional for the initial user-scoped Foundation Models deployment.
+- The AFM server binds to `0.0.0.0` so Docker Desktop containers can reach it through `host.docker.internal`. Protect it with a strong bearer key and macOS firewall. Do not expose port `8090` directly to an untrusted network.
+- The current AFM `/health` and `/model/info` routes are unauthenticated; `/completion` requires bearer authentication. Do not expose health endpoints to untrusted networks.
+- `launchd` `KeepAlive` restarts a process that exits; it does not guarantee model availability or prevent repeated crash loops. Inspect logs if the service repeatedly restarts.
 - Host-published Docker services bind to loopback.
-- The native generation server binds to `0.0.0.0` so Docker Desktop containers can reach it through `host.docker.internal`; protect it with the configured API key and host firewall.
-- Do not expose port `8090` directly to an untrusted network.
 - Model directories are mounted read-only into the embedding/reranking containers.
 
 ## Reproducibility
 
-Set `LLAMA_CPP_REF` and `LLAMA_CPP_DOCKER_REF` to reviewed immutable llama.cpp commit SHAs for repeatable builds. The sample uses `b5046` as a starting reference to align with the existing project configuration. Pin upstream Llamabox and information_extractor refs before production use.
+Set `LLAMA_CPP_REF` and `LLAMA_CPP_DOCKER_REF` to reviewed immutable llama.cpp commit SHAs for repeatable builds. Pin upstream Llamabox and information_extractor refs before production use.
 
 Model downloads currently use upstream `main`/`master` URLs. For reproducible releases, pin Hugging Face/Git revisions and validate SHA-256 checksums.
 
@@ -217,6 +267,8 @@ Model downloads currently use upstream `main`/`master` URLs. For reproducible re
 ```text
 .
 ├── afm-server/
+├── launchd/
+│   └── com.rajatasusual.afm-server.plist.template
 ├── docker/
 │   ├── Dockerfile.app
 │   └── Dockerfile.llama
@@ -226,7 +278,11 @@ Model downloads currently use upstream `main`/`master` URLs. For reproducible re
 │   ├── build-granite-runtime.sh
 │   ├── start-generation.sh
 │   ├── check-generation.sh
-│   └── test-generation.sh
+│   ├── test-generation.sh
+│   ├── install-afm-service.sh
+│   ├── status-afm-service.sh
+│   ├── restart-afm-service.sh
+│   └── uninstall-afm-service.sh
 ├── models/
 ├── vendor/
 │   └── information_extractor/

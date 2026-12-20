@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reference template only. install-afm-service.sh generates the active plist
+     with absolute paths and environment values for the current macOS user. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.rajatasusual.afm-server</string>
+  <key>ProgramArguments</key><array><string>/ABSOLUTE/PATH/TO/AFMServer</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key><dict>
+    <key>AFM_HOST</key><string>0.0.0.0</string>
+    <key>AFM_PORT</key><string>8090</string>
+    <key>AFM_API_KEY</key><string>SET_FROM_LOCAL_ENV</string>
+  </dict>
+  <key>StandardOutPath</key><string>/ABSOLUTE/LOG/PATH/afm-server.log</string>
+  <key>StandardErrorPath</key><string>/ABSOLUTE/LOG/PATH/afm-server-error.log</string>
+</dict>
+</plist>

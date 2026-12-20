@@ -1,6 +1,6 @@
 # Clean Build and Test Guide
 
-This guide rebuilds the Llamabox Docker services and validates either native generation backend: AFM or Granite 4.2 3B Q6_K.
+This guide rebuilds the Llamabox Docker services and validates either native generation backend: AFM or Granite 4.2 3B Q6_K. For AFM, it uses a macOS per-user `launchd` LaunchAgent rather than requiring a terminal to remain open.
 
 It deliberately preserves Docker named volumes. A clean image rebuild does not require deleting Redis or Neo4j data.
 
@@ -28,7 +28,9 @@ Edit `.env` and set:
 - `AFM_API_KEY` to the same secret when using AFM
 - `NEO4J_PASSWORD` to a strong password
 
-The application sends `Authorization: Bearer <LLAMA_API_KEY>` to the generation endpoint.
+The application sends `Authorization: Bearer <LLAMA_API_KEY>` to the generation endpoint. The AFM server checks the matching `AFM_API_KEY`.
+
+Use shell-safe values for secrets if the repository scripts source `.env` as a shell file; long hexadecimal or alphanumeric values avoid quoting/escaping ambiguity. Keep `.env` out of version control.
 
 ## 3. Prepare application sources
 
@@ -51,10 +53,15 @@ If this check fails, use an upstream Llamabox revision that includes the provide
 
 ```bash
 ./scripts/download-models.sh
+```
+
+If `scripts/check-models.sh` is present in your checkout, run it:
+
+```bash
 ./scripts/check-models.sh
 ```
 
-If `scripts/check-models.sh` is not present in your checkout, validate the required files directly:
+Otherwise, validate the required files directly:
 
 ```bash
 test -s models/nomic-embed-text-v1.5.gguf
@@ -71,31 +78,81 @@ test -s models/granite-4.2-3b-Q6_K.gguf
 
 ## 5. Build and start the selected native generation runtime
 
-### AFM
+### AFM — install as a launchd service
 
 Set `GENERATION_BACKEND=afm` in `.env`.
 
-Terminal 1:
+Check the host requirements:
 
 ```bash
-./scripts/start-generation.sh
+uname -s
+uname -m
+swift --version
+python3 --version
 ```
 
-Terminal 2:
+Expected platform values are `Darwin` and `arm64`. The current `afm-server/Package.swift` declares Swift tools 6.2 and macOS 27.0; the installed toolchain and OS must satisfy the package's declared requirements.
+
+Install/build/start the AFM LaunchAgent:
+
+```bash
+./scripts/install-afm-service.sh
+```
+
+The installer builds the Swift release executable, generates the plist using the current repository path and `.env` values, loads the service in `gui/$(id -u)`, and waits for the health endpoint. It creates:
+
+- LaunchAgent: `~/Library/LaunchAgents/com.rajatasusual.afm-server.plist`
+- Standard output: `~/Library/Logs/Llamabox/afm-server.log`
+- Standard error: `~/Library/Logs/Llamabox/afm-server-error.log`
+
+Verify service and model:
+
+```bash
+./scripts/status-afm-service.sh
+curl --fail --silent --show-error http://127.0.0.1:8090/health
+curl --fail --silent --show-error http://127.0.0.1:8090/model/info
+```
+
+Expected checks:
+
+- launchd reports the service as loaded/running.
+- `/health` responds successfully.
+- `/model/info` reports `available: true`.
+- The variant is exactly `AFM 3 Core Advanced`.
+
+Test generation using the repository test script:
 
 ```bash
 ./scripts/check-generation.sh
 ./scripts/test-generation.sh
 ```
 
-Expected checks:
+The AFM LaunchAgent is per-user: it starts at user login and is not guaranteed to run before login. `KeepAlive` restarts the process if it exits, but does not guarantee that the model remains available under all system conditions.
 
-- `/model/info` responds successfully.
-- The model reports `available: true`.
-- The variant is exactly `AFM 3 Core Advanced`.
-- The completion request returns a non-empty JSON response.
+#### AFM service operations
 
-### Granite
+```bash
+./scripts/status-afm-service.sh
+./scripts/restart-afm-service.sh
+tail -f ~/Library/Logs/Llamabox/afm-server.log
+tail -f ~/Library/Logs/Llamabox/afm-server-error.log
+```
+
+If `AFM_HOST`, `AFM_PORT` or `AFM_API_KEY` changes in `.env`, rerun the installer to regenerate the LaunchAgent plist and restart the service:
+
+```bash
+./scripts/install-afm-service.sh
+```
+
+To unregister the service:
+
+```bash
+./scripts/uninstall-afm-service.sh
+```
+
+This removes the LaunchAgent plist and unloads the service. It does not delete logs, source files, models or Docker volumes.
+
+### Granite — native Metal runtime
 
 Set `GENERATION_BACKEND=granite` in `.env`.
 
@@ -109,6 +166,7 @@ Download Granite if not already present:
 
 ```bash
 ./scripts/download-models.sh
+test -s models/granite-4.2-3b-Q6_K.gguf
 ```
 
 Terminal 1:
@@ -130,9 +188,17 @@ Expected checks:
 - `/health` responds successfully.
 - The completion request returns a non-empty JSON response.
 
-The Granite server is native macOS specifically to use Apple Metal. The Docker Linux llama.cpp image is used for embedding/reranking and is not the Metal generation runtime.
+The Granite server is native macOS specifically to use Apple Metal. The Docker Linux llama.cpp image is used for embedding/reranking and is not the Metal generation runtime. This AFM LaunchAgent bundle does not manage Granite.
 
 ## 6. Validate Compose configuration
+
+For AFM, ensure the LaunchAgent is healthy before starting the app:
+
+```bash
+./scripts/status-afm-service.sh
+```
+
+Then validate Compose:
 
 ```bash
 docker compose config --quiet
@@ -209,7 +275,7 @@ The exact API health payload depends on the upstream Llamabox revision; a succes
 Run this from the API container. It verifies DNS/routing, endpoint availability and bearer authentication from inside Docker:
 
 ```bash
-docker compose exec -T api python - << 'PY'
+docker compose exec -T api python - <<'PY'
 import os
 import requests
 
@@ -231,7 +297,7 @@ print(response.json())
 PY
 ```
 
-If this returns HTTP 401, verify that `LLAMA_API_KEY` matches the native runtime's configured key. If it times out, verify that the native generation server is running on port 8090 and that Docker can resolve `host.docker.internal`.
+If this returns HTTP 401, verify that `LLAMA_API_KEY` matches `AFM_API_KEY` (AFM) or the configured Granite key. If it times out, verify that the native generation service is running on port 8090 and that Docker can resolve `host.docker.internal`.
 
 ## 10. Run a RAG ingestion and search test
 
@@ -275,25 +341,31 @@ docker compose logs --tail=300 api worker embed rerank redis neo4j
 
 ## 11. Switch backends
 
-Stop the current native generation process with `Ctrl+C`.
+### AFM to Granite
 
-Change `GENERATION_BACKEND` in `.env`, then run the relevant setup:
-
-AFM:
+Unregister the AFM LaunchAgent:
 
 ```bash
-./scripts/start-generation.sh
+./scripts/uninstall-afm-service.sh
 ```
 
-Granite:
+Set `GENERATION_BACKEND=granite` in `.env`, build/download as required, then start Granite:
 
 ```bash
-./scripts/download-models.sh
 ./scripts/build-granite-runtime.sh
+./scripts/download-models.sh
 ./scripts/start-generation.sh
 ```
 
-The application image does not need rebuilding solely because the backend changes: both runtimes use the same `/completion` contract and host endpoint. Restart the API and worker if environment variables were changed:
+### Granite to AFM
+
+Stop the Granite process with `Ctrl+C`, set `GENERATION_BACKEND=afm`, and install/start the LaunchAgent:
+
+```bash
+./scripts/install-afm-service.sh
+```
+
+The application image does not need rebuilding solely because the backend changes: both runtimes use the same `/completion` contract and host endpoint. Recreate API and worker if their environment variables changed:
 
 ```bash
 docker compose up -d --force-recreate api worker
@@ -301,8 +373,16 @@ docker compose up -d --force-recreate api worker
 
 ## 12. Stop services
 
+Stop Docker services:
+
 ```bash
 docker compose down
+```
+
+For AFM, stop and unregister its LaunchAgent:
+
+```bash
+./scripts/uninstall-afm-service.sh
 ```
 
 This preserves Redis, Neo4j and application volumes.
@@ -319,7 +399,10 @@ docker compose down -v
 - [ ] Upstream Python scripts staged.
 - [ ] `helper.py` sends bearer authentication using `LLAMA_API_KEY`.
 - [ ] Shared embedding, reranking and SpanBERT assets exist.
-- [ ] Selected native generation runtime starts.
+- [ ] Selected native generation runtime builds and starts.
+- [ ] For AFM: LaunchAgent plist exists under `~/Library/LaunchAgents`.
+- [ ] For AFM: launchd service is loaded and `/health` responds.
+- [ ] For AFM: `/model/info` reports `available: true` and `AFM 3 Core Advanced`.
 - [ ] Selected backend health check passes.
 - [ ] Local generation test passes.
 - [ ] `docker compose config --quiet` passes.
