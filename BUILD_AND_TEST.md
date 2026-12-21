@@ -322,6 +322,8 @@ curl --fail --show-error \
   "http://127.0.0.1:5001/job_status/<JOB_ID>"
 ```
 
+The job response includes document IDs and per-document pipeline stages. A stage of `complete` means the document has been written to Neo4j; a `failed` stage includes the last error.
+
 Then test contextual search:
 
 ```bash

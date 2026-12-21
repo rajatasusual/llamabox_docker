@@ -12,13 +12,15 @@ Redis, Neo4j, embedding, reranking, API and worker services run in Docker. The s
 | Component | Runtime | Purpose |
 |---|---|---|
 | API | Docker | Flask HTTP API |
-| Worker | Docker | Redis Queue document processing |
-| Redis Stack | Docker | Vector search and job queue |
-| Neo4j | Docker | Entities and relationships |
+| Worker | Docker | Chunk, embed, extract, and graph document facts |
+| Redis Stack | Docker | Vector and lexical retrieval plus job queue |
+| Neo4j | Docker | Entities and document-scoped assertions |
 | Embed | Docker / llama.cpp | Nomic embeddings |
 | Rerank | Docker / llama.cpp | BGE reranking |
 | AFM generation | Native macOS / launchd | Apple Foundation Models |
 | Granite generation | Native macOS process | llama.cpp with Metal |
+
+Long snippets are split into overlapping chunks before embedding. The worker records each document's pipeline stage, validates extraction evidence against the source text, and keeps graph assertions tied to their source document. Retrieval fuses vector, lexical and entity-index candidates, reranks the combined set, and includes source labels in the answer context.
 
 **Apple Metal note:** Docker Desktop runs Linux containers in a Linux VM. The `embed` and `rerank` containers use the Linux CPU build of llama.cpp. Granite generation is built and run natively on macOS with Metal enabled. AFM also runs natively on macOS because it uses Apple's Foundation Models framework.
 
@@ -222,6 +224,8 @@ For AFM, install and verify the LaunchAgent before starting the application stac
 | Embedding server | `http://127.0.0.1:8001` |
 | Reranking server | `http://127.0.0.1:8008` |
 | Native generation health/info | `http://127.0.0.1:8090` |
+
+Set `RAG_CHUNK_SIZE_CHARS` and `RAG_CHUNK_OVERLAP_CHARS` to tune ingestion chunks. `RETRIEVAL_CANDIDATE_K` controls how many hybrid candidates are collected before reranking, and `RERANK_TOP_K` controls the final answer context size.
 
 ## Common operations
 

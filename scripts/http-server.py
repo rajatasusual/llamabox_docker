@@ -1,7 +1,9 @@
 from flask import Flask, request, jsonify
 from redis import Redis
 
-from rq import Queue
+from rq import Queue, Retry
+from rq.job import Job
+from rq.exceptions import NoSuchJobError
 from rq.registry import FailedJobRegistry, StartedJobRegistry, FinishedJobRegistry
 
 import json
@@ -37,7 +39,12 @@ def snippet():
         json.dump(data, f)
 
     # Enqueue the task for processing
-    job = queue.enqueue(embed_snippet, data, timestamp)
+    job = queue.enqueue(
+        embed_snippet,
+        data,
+        timestamp,
+        retry=Retry(max=3, interval=[10, 30, 60])
+    )
     print(f"Queued job {job.id} for processing.")
 
     return jsonify({"message": "Snippet data received", "job_id": job.id}), 202
@@ -93,16 +100,30 @@ def health():
 @app.route('/job_status/<job_id>', methods=['GET'])
 def job_status(job_id):
     try:
-        raw_job = redis_conn.hgetall(f"rq:job:{job_id}")
-        job = decode_redis_data(raw_job)
-
-        desc = job["description"]
-
+        job = Job.fetch(job_id, connection=redis_conn)
+        result = job.result
+        document_ids = result if isinstance(result, list) else ([result] if isinstance(result, str) else [])
+        documents = []
+        for doc_id in document_ids:
+            data = decode_redis_data(redis_conn.hgetall(f"doc:{doc_id}"))
+            documents.append({
+                "doc_id": doc_id,
+                "stage": data.get("pipeline_stage", "unknown"),
+                "error": data.get("pipeline_error") or None,
+                "updated_at": data.get("pipeline_updated_at")
+            })
         return jsonify({
             "job_id": job_id,
-            "started_at": job["started_at"],
-            "ended_at": job["ended_at"]
+            "status": str(job.get_status(refresh=True)),
+            "enqueued_at": job.enqueued_at.isoformat() if job.enqueued_at else None,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "ended_at": job.ended_at.isoformat() if job.ended_at else None,
+            "document_ids": document_ids,
+            "documents": documents,
+            "error": job.exc_info if job.is_failed else None
         }), 200
+    except NoSuchJobError:
+        return jsonify({"status": "error", "message": "Job not found"}), 404
     except Exception as e:
         print(f"Error fetching job status: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
