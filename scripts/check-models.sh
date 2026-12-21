@@ -16,8 +16,6 @@ BACKEND="${GENERATION_BACKEND:-afm}"
 required=(
   "models/nomic-embed-text-v1.5.gguf"
   "models/bge-reranker-v2-m3-Q2_K.gguf"
-  "models/spanbert/pytorch_model.bin"
-  "models/spanbert/config.json"
 )
 
 if [[ "$BACKEND" == "granite" ]]; then

@@ -8,11 +8,6 @@
 .llamabox-commit
 .information-extractor-commit
 
-# Runtime Python scripts copied from the upstream Llamabox repository.
-# These are local deployment inputs; do not commit imported copies.
-# Keep the deployment helper shell scripts tracked.
-/scripts/*.py
-
 # Downloaded model weights and local runtime data
 /models/*
 !/models/.gitkeep

@@ -139,13 +139,9 @@ services:
 
   worker:
     <<: *app-service
-    environment:
-      <<: *app-environment
-      SPANBERT_MODEL_DIR: /models/spanbert
-      SPANBERT_BATCH_SIZE: "2"
+    environment: *app-environment
     volumes:
       - app_data:/app/data
-      - ./models/spanbert:/models/spanbert:ro
     command: ["rq", "worker", "-u", "redis://redis:6379", "snippet_queue"]
 
 volumes:

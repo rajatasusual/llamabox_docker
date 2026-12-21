@@ -1,11 +1,11 @@
-# Llamabox Docker — AFM and Granite generation
+# Local Graph RAG Docker — AFM and Granite
 
-Docker Compose deployment of [Llamabox](https://github.com/rajatasusual/llamabox), with a selectable native generation backend for Apple Silicon:
+Docker Compose deployment of a locally maintained retrieval and graph application, with a selectable native generation backend for Apple Silicon:
 
 - **AFM** — Apple Foundation Models through the local Swift/Vapor adapter.
 - **Granite** — IBM Granite 4.2 3B Q6_K through a native macOS `llama.cpp` server built with Metal.
 
-Redis, Neo4j, embedding, reranking, API and worker services remain in Docker. The generation runtime runs natively on macOS. AFM is managed as a per-user `launchd` LaunchAgent, so it starts at user login and is restarted by macOS if its process exits. Granite remains manually managed through the existing generation script unless you add a separate service manager for it.
+Redis, Neo4j, embedding, reranking, API and worker services run in Docker. The selected AFM or Granite backend handles both answer generation and entity/relationship extraction. AFM is managed as a per-user `launchd` LaunchAgent, so it starts at user login and is restarted by macOS if its process exits. Granite remains manually managed through the existing generation script unless you add a separate service manager for it.
 
 ## Architecture
 
@@ -84,15 +84,15 @@ Make scripts executable:
 chmod +x scripts/*.sh
 ```
 
-Stage the upstream application scripts and information extractor:
+Check the application sources maintained in this repository:
 
 ```bash
 ./scripts/prepare.sh
 ```
 
-The preparation script uses temporary Git checkouts and copies the required source files into the working tree. It does not maintain a nested upstream Git checkout. The selected upstream `helper.py` must support `LLAMA_API_KEY` bearer authentication.
+The application source is included in this repository. Preparation checks that the API, worker and helper files are present and that bearer authentication is configured. It does not clone another application repository.
 
-Download the shared embedding/reranking and extraction assets, plus Granite only if Granite is selected:
+Download the shared embedding and reranking assets, plus Granite only if Granite is selected:
 
 ```bash
 ./scripts/download-models.sh
@@ -258,7 +258,7 @@ tail -f ~/Library/Logs/Llamabox/afm-server-error.log
 
 ## Reproducibility
 
-Set `LLAMA_CPP_REF` and `LLAMA_CPP_DOCKER_REF` to reviewed immutable llama.cpp commit SHAs for repeatable builds. Pin upstream Llamabox and information_extractor refs before production use.
+Set `LLAMA_CPP_REF` and `LLAMA_CPP_DOCKER_REF` to reviewed immutable llama.cpp commit SHAs for repeatable builds. Entity and relationship extraction uses the same selected AFM or Granite endpoint as answer generation.
 
 Model downloads currently use upstream `main`/`master` URLs. For reproducible releases, pin Hugging Face/Git revisions and validate SHA-256 checksums.
 
@@ -273,6 +273,9 @@ Model downloads currently use upstream `main`/`master` URLs. For reproducible re
 │   ├── Dockerfile.app
 │   └── Dockerfile.llama
 ├── scripts/
+│   ├── helper.py
+│   ├── http-server.py
+│   ├── worker.py
 │   ├── prepare.sh
 │   ├── download-models.sh
 │   ├── build-granite-runtime.sh
@@ -284,18 +287,14 @@ Model downloads currently use upstream `main`/`master` URLs. For reproducible re
 │   ├── restart-afm-service.sh
 │   └── uninstall-afm-service.sh
 ├── models/
-├── vendor/
-│   └── information_extractor/
-├── compose.yaml
+├── docker-compose.yml
 ├── .env.example
 ├── README.md
 └── BUILD_AND_TEST.md
 ```
 
-## Upstream projects
+## Runtime projects
 
-- [Llamabox](https://github.com/rajatasusual/llamabox)
-- [Information Extractor](https://github.com/rajatasusual/information_extractor)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
 - [IBM Granite 4.2 3B GGUF](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF)
 - [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels)

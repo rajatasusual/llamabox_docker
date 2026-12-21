@@ -13,10 +13,9 @@ fi
 
 BACKEND="${GENERATION_BACKEND:-afm}"
 MODELS_DIR="${MODELS_DIR:-$ROOT/models}"
-SPANBERT_DIR="${SPANBERT_MODEL_DIR:-$MODELS_DIR/spanbert}"
 GRANITE_MODEL_FILE="${GRANITE_MODEL_FILE:-granite-4.2-3b-Q6_K.gguf}"
 
-mkdir -p "$MODELS_DIR" "$SPANBERT_DIR"
+mkdir -p "$MODELS_DIR"
 
 download() {
   local url="$1"
@@ -58,14 +57,6 @@ download \
 download \
   "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q2_K.gguf" \
   "$MODELS_DIR/bge-reranker-v2-m3-Q2_K.gguf"
-
-download \
-  "https://media.githubusercontent.com/media/rajatasusual/information_extractor/master/assets/pretrained_spanbert/pytorch_model.bin" \
-  "$SPANBERT_DIR/pytorch_model.bin"
-
-download \
-  "https://raw.githubusercontent.com/rajatasusual/information_extractor/master/assets/pretrained_spanbert/config.json" \
-  "$SPANBERT_DIR/config.json"
 
 echo
 echo "Required model files are present for backend: $BACKEND"

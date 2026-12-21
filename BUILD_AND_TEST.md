@@ -1,6 +1,6 @@
 # Clean Build and Test Guide
 
-This guide rebuilds the Llamabox Docker services and validates either native generation backend: AFM or Granite 4.2 3B Q6_K. For AFM, it uses a macOS per-user `launchd` LaunchAgent rather than requiring a terminal to remain open.
+This guide rebuilds the Docker services and validates either native generation backend: AFM or Granite 4.2 3B Q6_K. For AFM, it uses a macOS per-user `launchd` LaunchAgent rather than requiring a terminal to remain open.
 
 It deliberately preserves Docker named volumes. A clean image rebuild does not require deleting Redis or Neo4j data.
 
@@ -39,15 +39,15 @@ chmod +x scripts/*.sh
 ./scripts/prepare.sh
 ```
 
-The script stages the upstream Llamabox Python files and information_extractor into the paths expected by `docker/Dockerfile.app`.
+Application code is included in the repository. The preparation script verifies the local API, worker and helper files; it does not fetch another application repository.
 
-Confirm that the staged helper contains bearer authentication support:
+Confirm that the local helper contains bearer authentication support:
 
 ```bash
 grep -n "LLAMA_API_KEY\|Authorization" scripts/helper.py
 ```
 
-If this check fails, use an upstream Llamabox revision that includes the provider-neutral generation/authentication changes before building the application image.
+If this check fails, update the local helper so it sends bearer authentication to the selected AFM/Granite completion endpoint.
 
 ## 4. Download model assets
 
@@ -66,8 +66,6 @@ Otherwise, validate the required files directly:
 ```bash
 test -s models/nomic-embed-text-v1.5.gguf
 test -s models/bge-reranker-v2-m3-Q2_K.gguf
-test -s models/spanbert/pytorch_model.bin
-test -s models/spanbert/config.json
 ```
 
 Granite is downloaded only when `GENERATION_BACKEND=granite`:
@@ -228,7 +226,7 @@ Wait until Redis, Neo4j, embed and rerank report healthy. Check API and worker l
 docker compose logs --tail=200 api worker
 ```
 
-If the application image fails to build, confirm that `scripts/*.py` and `vendor/information_extractor/` were created by `scripts/prepare.sh`.
+If the application image fails to build, confirm that `scripts/helper.py`, `scripts/http-server.py` and `scripts/worker.py` are present.
 
 ## 8. Test supporting services
 
@@ -268,7 +266,7 @@ API:
 curl --fail --silent --show-error http://127.0.0.1:5001/health
 ```
 
-The exact API health payload depends on the upstream Llamabox revision; a successful HTTP response is the first check.
+A successful HTTP response confirms the local API is responding.
 
 ## 9. Test Docker-to-native generation connectivity
 
@@ -309,15 +307,15 @@ curl --fail --show-error \
   -H "Content-Type: application/json" \
   -d '[
     {
-      "title": "Llamabox Backend Integration Test",
+      "title": "Backend Integration Test",
       "url": "https://example.com/llamabox-backend-test",
       "date": "2026-12-20",
-      "snippet": "This test document records that Llamabox supports selectable native generation backends, including Apple Foundation Models and IBM Granite 4.2 3B through llama.cpp."
+      "snippet": "This test document records that the service supports selectable native generation backends, including Apple Foundation Models and IBM Granite 4.2 3B through llama.cpp."
     }
   ]'
 ```
 
-Use the returned job identifier with the upstream `/job_status/<job_id>` endpoint, if provided by the API response:
+Use the returned job identifier with the `/job_status/<job_id>` endpoint, if provided by the API response:
 
 ```bash
 curl --fail --show-error \
@@ -330,7 +328,7 @@ Then test contextual search:
 curl --fail --show-error \
   -X POST http://127.0.0.1:5001/search \
   -H "Content-Type: application/json" \
-  -d '{"query":"Which generation backends does Llamabox support?"}'
+  -d '{"query":"Which generation backends does this service support?"}'
 ```
 
 The response should be grounded in the submitted snippet. If ingestion or search fails, inspect:
@@ -396,9 +394,9 @@ docker compose down -v
 ## Acceptance checklist
 
 - [ ] `.env` configured and excluded from Git.
-- [ ] Upstream Python scripts staged.
+- [ ] Local API, worker and helper source files are present.
 - [ ] `helper.py` sends bearer authentication using `LLAMA_API_KEY`.
-- [ ] Shared embedding, reranking and SpanBERT assets exist.
+- [ ] Shared embedding and reranking assets exist.
 - [ ] Selected native generation runtime builds and starts.
 - [ ] For AFM: LaunchAgent plist exists under `~/Library/LaunchAgents`.
 - [ ] For AFM: launchd service is loaded and `/health` responds.
