@@ -9,13 +9,14 @@ from rq.registry import FailedJobRegistry, StartedJobRegistry, FinishedJobRegist
 import json
 import os
 import psutil
+import uuid
 from datetime import datetime
 
 from worker import embed_snippet 
 from helper import decode_redis_data, redis_search, neo4j_search, context_search
 
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder="ui", static_url_path="/ui")
 data_folder = './data'
 
 redis_conn = Redis(
@@ -28,36 +29,131 @@ queue = Queue('snippet_queue', connection=redis_conn)  # Create Redis-backed que
 if not os.path.exists(data_folder):
     os.makedirs(data_folder)
 
-@app.route('/snippet', methods=['POST'])
-def snippet():
-    data = request.json
-    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-    
-    # Save the raw data for logging/debugging
-    filename = os.path.join(data_folder, f'snippet_{timestamp}.json')
-    with open(filename, 'w') as f:
-        json.dump(data, f)
+def _submission_item(data, source_type):
+    if not isinstance(data, dict):
+        return None, "Each submission must be an object."
+    content = data.get("snippet") or data.get("content") or data.get("text") or ""
+    if not isinstance(content, str) or not content.strip():
+        return None, "Add some text before submitting."
+    title = data.get("title") or ("Untitled page" if source_type == "page" else "Untitled snippet")
+    return {
+        "title": str(title).strip(),
+        "url": str(data.get("url") or "").strip(),
+        "date": str(data.get("date") or datetime.now().date().isoformat()),
+        "snippet": content.strip(),
+        "source_type": source_type
+    }, None
 
-    # Enqueue the task for processing
+
+def _enqueue_submission(data, source_type):
+    submissions = data if isinstance(data, list) else [data]
+    if not submissions:
+        return None, "Add at least one item before submitting."
+    items = []
+    for submission in submissions:
+        item, error = _submission_item(submission, source_type)
+        if error:
+            return None, error
+        items.append(item)
+
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S%f')
+    filename = os.path.join(
+        data_folder, f'{source_type}_{timestamp}_{uuid.uuid4().hex[:8]}.json'
+    )
+    with open(filename, 'w') as f:
+        json.dump(data, f, ensure_ascii=False)
     job = queue.enqueue(
         embed_snippet,
-        data,
+        items,
         timestamp,
         retry=Retry(max=3, interval=[10, 30, 60])
     )
-    print(f"Queued job {job.id} for processing.")
+    return job.id, None
 
-    return jsonify({"message": "Snippet data received", "job_id": job.id}), 202
+
+@app.route('/', methods=['GET'])
+def home():
+    return app.send_static_file("index.html")
+
+
+@app.route('/snippet', methods=['POST'])
+def snippet():
+    job_id, error = _enqueue_submission(request.get_json(silent=True), "snippet")
+    if error:
+        return jsonify({"error": error}), 400
+    return jsonify({
+        "message": "Snippet queued for processing",
+        "job_id": job_id
+    }), 202
 
 @app.route('/page', methods=['POST'])
 def page():
-    data = request.json
-    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-    filename = os.path.join(data_folder, f'page_{timestamp}.json')
-    with open(filename, 'w') as f:
-        json.dump(data, f)
-    print("Received page data:", data)
-    return jsonify({"message": "Page data received"}), 200
+    job_id, error = _enqueue_submission(request.get_json(silent=True), "page")
+    if error:
+        return jsonify({"error": error}), 400
+    return jsonify({
+        "message": "Page queued for processing",
+        "job_id": job_id
+    }), 202
+
+
+def _json_field(value, fallback):
+    if not value:
+        return fallback
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _public_document(doc_id, raw):
+    data = decode_redis_data(raw)
+    return {
+        "id": doc_id,
+        "title": data.get("title", ""),
+        "url": data.get("url", ""),
+        "date": data.get("date", ""),
+        "content": data.get("snippet", ""),
+        "source_type": data.get("source_type", "snippet"),
+        "pipeline_stage": data.get("pipeline_stage", "unknown"),
+        "pipeline_error": data.get("pipeline_error", ""),
+        "pipeline_updated_at": data.get("pipeline_updated_at", ""),
+        "parent_id": data.get("parent_id", ""),
+        "chunk_index": data.get("chunk_index", ""),
+        "named_entities": _json_field(data.get("named_entities"), {}),
+        "relations": _json_field(data.get("relations"), {})
+    }
+
+
+@app.route('/documents', methods=['GET'])
+def documents():
+    try:
+        limit = min(max(int(request.args.get("limit", 100)), 1), 500)
+    except ValueError:
+        return jsonify({"error": "Limit must be a number."}), 400
+    records = []
+    for key in redis_conn.scan_iter(match="doc:*"):
+        raw = redis_conn.hgetall(key)
+        if not raw:
+            continue
+        doc_id = key.decode("utf-8") if isinstance(key, bytes) else str(key)
+        doc_id = doc_id.removeprefix("doc:")
+        document = _public_document(doc_id, raw)
+        if document["content"]:
+            records.append(document)
+    records.sort(
+        key=lambda item: item.get("pipeline_updated_at") or item.get("date") or "",
+        reverse=True
+    )
+    return jsonify({"documents": records[:limit], "count": len(records)}), 200
+
+
+@app.route('/documents/<doc_id>', methods=['GET'])
+def document_detail(doc_id):
+    raw = redis_conn.hgetall(f"doc:{doc_id}")
+    if not raw or not decode_redis_data(raw).get("snippet"):
+        return jsonify({"error": "Document not found."}), 404
+    return jsonify({"document": _public_document(doc_id, raw)}), 200
 
 @app.route('/health', methods=['GET'])
 def health():

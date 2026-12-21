@@ -219,13 +219,24 @@ For AFM, install and verify the LaunchAgent before starting the application stac
 
 | Service | Endpoint |
 |---|---|
-| Application API | `http://127.0.0.1:5001` |
+| Application API and web UI | `http://127.0.0.1:5001` |
 | Neo4j Browser | `http://127.0.0.1:7474` |
 | Embedding server | `http://127.0.0.1:8001` |
 | Reranking server | `http://127.0.0.1:8008` |
 | Native generation health/info | `http://127.0.0.1:8090` |
 
 Set `RAG_CHUNK_SIZE_CHARS` and `RAG_CHUNK_OVERLAP_CHARS` to tune ingestion chunks. `RETRIEVAL_CANDIDATE_K` controls how many hybrid candidates are collected before reranking, and `RERANK_TOP_K` controls the final answer context size.
+
+## Web UI
+
+Open `http://127.0.0.1:5001` after the API container starts. The lightweight local UI lets you:
+
+- Add a page by pasting its text and optional source URL.
+- Save a short snippet with a title and optional source URL.
+- Browse and filter indexed pages and snippets, then inspect their processing status, extracted entities and relations.
+- Ask a question against the library and open the matching source documents.
+
+Page and snippet submissions both enter the existing background indexing pipeline. A page URL is kept as source metadata; paste the page text you want indexed into the form.
 
 ## Common operations
 

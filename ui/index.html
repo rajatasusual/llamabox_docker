@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#eef7fb">
+    <title>Llamabox · Knowledge library</title>
+    <link rel="stylesheet" href="/ui/styles.css">
+    <script defer src="/ui/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="Llamabox home">
+          <img class="brand-icon" src="/ui/llama-icon.png" alt="">
+          <span>llamabox<span class="brand-period">.</span></span>
+        </a>
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button class="nav-link active" data-view="home"><span class="nav-icon" aria-hidden="true">⌂</span><span>Overview</span></button>
+          <button class="nav-link" data-view="library"><span class="nav-icon" aria-hidden="true">▤</span><span>Library</span><span class="nav-count" id="nav-count">—</span></button>
+        </nav>
+        <div class="sidebar-spacer"></div>
+        <div class="sidebar-note"><span class="status-dot" id="connection-dot"></span><span id="connection-label">Checking connection</span></div>
+      </aside>
+
+      <div class="main-shell">
+        <header class="topbar">
+          <div class="crumb"><span>YOUR SPACE</span><span class="crumb-divider" aria-hidden="true">/</span><strong id="crumb-current">OVERVIEW</strong></div>
+          <span class="local-pill"><span class="local-mark" aria-hidden="true">●</span> PRIVATE &amp; LOCAL</span>
+        </header>
+
+        <main>
+          <section class="view active" id="view-home" aria-labelledby="welcome-title">
+            <section class="welcome-row">
+              <div class="welcome-copy-block">
+                <div class="eyebrow">A CALMER PLACE FOR GOOD IDEAS</div>
+                <h1 id="welcome-title">A home for<br><em>what matters.</em></h1>
+                <p class="welcome-copy">Keep useful pages and thoughts close, all in one searchable library.</p>
+                <button class="button button-primary" data-action="capture"><span class="button-plus" aria-hidden="true">+</span> Add material</button>
+              </div>
+              <div class="hero-art" aria-hidden="true"><div class="hero-icon-well"><img src="/ui/llama-icon.png" alt=""></div></div>
+            </section>
+
+            <section class="ask-panel" id="ask-panel" aria-labelledby="ask-title">
+              <div class="ask-content">
+                <div class="ask-heading"><div><div class="eyebrow">ASK YOUR LIBRARY</div><h2 id="ask-title">What are you looking for?</h2></div></div>
+                <form class="ask-form" id="ask-form">
+                  <label class="sr-only" for="question">Ask a question about your saved knowledge</label>
+                  <input id="question" name="question" placeholder="Ask about something you’ve saved…" autocomplete="off">
+                  <button class="button button-primary" type="submit">Ask <span aria-hidden="true">↗</span></button>
+                </form>
+                <div class="answer-wrap" id="answer-wrap" hidden>
+                  <div class="answer-label"><span class="answer-pip"></span> FROM YOUR LIBRARY</div>
+                  <p class="answer-text" id="answer-text"></p>
+                  <div class="answer-sources" id="answer-sources"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="overview-section" aria-labelledby="overview-title">
+              <div class="section-heading"><h2 id="overview-title">Your library</h2><button class="text-button" data-view="library">Browse all <span aria-hidden="true">↗</span></button></div>
+              <div class="stats-grid">
+                <article class="stat-card"><span class="stat-label">SAVED ITEMS</span><strong class="stat-value" id="stat-total">—</strong></article>
+                <article class="stat-card"><span class="stat-label">PAGES</span><strong class="stat-value" id="stat-pages">—</strong></article>
+                <article class="stat-card"><span class="stat-label">SNIPPETS</span><strong class="stat-value" id="stat-snippets">—</strong></article>
+                <article class="stat-card"><span class="stat-label">IN THE QUEUE</span><strong class="stat-value" id="stat-queue">—</strong></article>
+              </div>
+            </section>
+
+            <section class="recent-section" aria-labelledby="recent-title">
+              <div class="section-heading"><h2 id="recent-title">Recently added</h2><button class="text-button" data-view="library">Open library <span aria-hidden="true">↗</span></button></div>
+              <div class="recent-list" id="recent-list"></div>
+            </section>
+          </section>
+
+          <section class="view" id="view-library" aria-labelledby="library-title">
+            <div class="library-intro">
+              <div><div class="eyebrow">EVERYTHING YOU’VE KEPT</div><h1 id="library-title">Your <em>library.</em></h1><p class="welcome-copy">Pages, passages and ideas, gathered in one place.</p></div>
+              <button class="button button-primary" data-action="capture"><span class="button-plus" aria-hidden="true">+</span> Add material</button>
+            </div>
+            <div class="library-toolbar">
+              <label class="library-search"><span aria-hidden="true">⌕</span><input id="library-query" placeholder="Search your library…" type="search"><kbd>⌘ K</kbd></label>
+              <div class="filter-group" role="group" aria-label="Filter library">
+                <button class="filter-button active" data-filter="all">Everything <span id="filter-all-count">0</span></button>
+                <button class="filter-button" data-filter="page">Pages <span id="filter-page-count">0</span></button>
+                <button class="filter-button" data-filter="snippet">Snippets <span id="filter-snippet-count">0</span></button>
+              </div>
+            </div>
+            <div class="library-summary"><span id="library-summary-count">0 items</span><span>RECENTLY ADDED</span></div>
+            <div class="library-list" id="library-list"></div>
+            <div class="empty-state" id="library-empty" hidden>
+              <div class="empty-icon" aria-hidden="true"><img src="/ui/llama-icon.png" alt=""></div><h3>No saved items yet</h3>
+              <p>Start with a page you want to remember or a snippet you want to keep close.</p>
+              <button class="button button-primary" data-action="capture">Add material <span aria-hidden="true">↗</span></button>
+            </div>
+          </section>
+        </main>
+        <footer class="main-footer"><span>LLAMABOX</span><span>Your knowledge stays on your machine.</span></footer>
+      </div>
+    </div>
+
+    <dialog class="capture-dialog" id="capture-dialog" aria-labelledby="capture-title">
+      <form class="capture-card" id="capture-form">
+        <div class="dialog-top"><div><div class="eyebrow">SAVE SOMETHING GOOD</div><h2 id="capture-title">Add to your library</h2></div><button class="icon-button" type="button" aria-label="Close" data-action="close-capture">×</button></div>
+        <div class="capture-tabs" role="tablist" aria-label="Material type">
+          <button class="capture-tab active" type="button" role="tab" aria-selected="true" data-type="page"><span aria-hidden="true">▧</span> Page</button>
+          <button class="capture-tab" type="button" role="tab" aria-selected="false" data-type="snippet"><span aria-hidden="true">✳</span> Snippet</button>
+        </div>
+        <input type="hidden" name="source_type" id="source-type" value="page">
+        <div class="capture-fields">
+          <label class="field-label">TITLE <input name="title" id="capture-title-input" placeholder="Give it a name you’ll remember" maxlength="240" required></label>
+          <div class="field-pair">
+            <label class="field-label">SOURCE LINK <span class="optional">OPTIONAL</span><input name="url" id="capture-url" type="url" placeholder="https://…"></label>
+            <label class="field-label">DATE <input name="date" id="capture-date" type="date"></label>
+          </div>
+          <label class="field-label content-label" for="capture-content"><span id="content-label">PAGE TEXT</span><span class="optional">PASTE THE TEXT TO INDEX</span><textarea name="content" id="capture-content" placeholder="Paste the article or page text here…" rows="8" required></textarea></label>
+        </div>
+        <p class="dialog-hint"><span aria-hidden="true">◈</span> Saved locally and organized in the background.</p>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-action="close-capture">Cancel</button><button class="button button-primary" type="submit" id="submit-button">Save page <span class="button-arrow">↗</span></button></div>
+        <p class="form-message" id="form-message" role="status"></p>
+      </form>
+    </dialog>
+
+    <dialog class="detail-dialog" id="detail-dialog" aria-labelledby="detail-title">
+      <article class="detail-card">
+        <div class="dialog-top"><div><div class="eyebrow" id="detail-kind">SAVED ITEM</div><h2 id="detail-title">Loading…</h2></div><button class="icon-button" type="button" aria-label="Close" data-action="close-detail">×</button></div>
+        <div class="detail-meta" id="detail-meta"></div>
+        <a class="detail-link" id="detail-link" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div class="detail-status" id="detail-status"></div>
+        <div class="detail-content" id="detail-content"></div>
+        <div class="detail-facts" id="detail-facts"></div>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-action="close-detail">Close</button></div>
+      </article>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

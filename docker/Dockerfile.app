@@ -19,6 +19,7 @@ RUN python -m pip install --no-cache-dir \
     && python -m pip check
 
 COPY scripts/*.py /app/
+COPY ui /app/ui
 
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data \
