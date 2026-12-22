@@ -23,8 +23,6 @@ RUN cmake -S . -B build -G Ninja \
        -DLLAMA_BUILD_TESTS=OFF \
        -DLLAMA_BUILD_EXAMPLES=ON \
        -DLLAMA_BUILD_SERVER=ON \
-       -DLLAMA_CURL=OFF \
-       -DGGML_METAL=OFF \
     && cmake --build build --config Release --target llama-server -j 4
 
 FROM ubuntu:24.04
@@ -41,4 +39,4 @@ COPY --from=build /src/llama.cpp/build/bin/ /opt/llama.cpp/bin/
 ENV PATH="/opt/llama.cpp/bin:${PATH}" \
     LD_LIBRARY_PATH="/opt/llama.cpp/bin"
 
-ENTRYPOINT ["/opt/llama.cpp/bin/llama-server"]
+ENTRYPOINT ["/opt/llama.cpp/bin/llama-server", "--no-webui"]

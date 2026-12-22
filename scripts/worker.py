@@ -25,6 +25,7 @@ REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 
 VECTOR_DIMENSION = 768
+EMBEDDING_BATCH_SIZE = max(1, int(os.getenv("EMBEDDING_BATCH_SIZE", "2")))
 CHUNK_SIZE_CHARS = int(os.getenv("RAG_CHUNK_SIZE_CHARS", "2000"))
 CHUNK_OVERLAP_CHARS = int(os.getenv("RAG_CHUNK_OVERLAP_CHARS", "200"))
 if CHUNK_SIZE_CHARS <= 0 or CHUNK_OVERLAP_CHARS < 0 or CHUNK_OVERLAP_CHARS >= CHUNK_SIZE_CHARS:
@@ -139,6 +140,37 @@ def chunk_item(item):
     return chunks
 
 
+def request_embeddings(texts):
+    embeddings = []
+    for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+        batch = texts[start:start + EMBEDDING_BATCH_SIZE]
+        response = requests.post(
+            EMBEDDING_SERVER,
+            json={"content": batch},
+            timeout=(10, 120)
+        )
+        if not response.ok:
+            detail = response.text.strip()[:1000] or response.reason or "no response body"
+            batch_number = start // EMBEDDING_BATCH_SIZE + 1
+            raise requests.HTTPError(
+                f"Embedding server returned HTTP {response.status_code} for batch "
+                f"{batch_number} (chunks {start + 1}-{start + len(batch)}): {detail}",
+                response=response
+            )
+
+        batch_embeddings = response.json()
+        if not isinstance(batch_embeddings, list) or len(batch_embeddings) != len(batch):
+            batch_number = start // EMBEDDING_BATCH_SIZE + 1
+            raise ValueError(
+                f"Embedding response count mismatch for batch {batch_number}: "
+                f"expected {len(batch)}, received "
+                f"{len(batch_embeddings) if isinstance(batch_embeddings, list) else 'non-list'}."
+            )
+        embeddings.extend(batch_embeddings)
+
+    return embeddings
+
+
 def embed_snippet(data, timestamp, test=False):
     """Chunk, embed and persist snippets, then enqueue extraction jobs."""
     doc_ids = []
@@ -173,15 +205,9 @@ def embed_snippet(data, timestamp, test=False):
         for doc_id in doc_ids:
             set_doc_stage(doc_id, "embedding")
 
-        response = requests.post(
-            EMBEDDING_SERVER,
-            json={"content": [item["snippet"] for item in chunked_items]},
-            timeout=(10, 120)
+        embedding_response = request_embeddings(
+            [item["snippet"] for item in chunked_items]
         )
-        response.raise_for_status()
-        embedding_response = response.json()
-        if not isinstance(embedding_response, list) or len(embedding_response) != len(chunked_items):
-            raise ValueError("Embedding response count does not match the snippet count.")
 
         processed_ids = []
         queue = Queue("snippet_queue", connection=redis_conn)
