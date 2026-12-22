@@ -460,7 +460,14 @@ def call_slm(prompt, endpoint=LLAMA_SERVER):
             headers=headers,
             timeout=(LLAMA_TIMEOUT_CONNECT, LLAMA_TIMEOUT_READ)
         )
-        response.raise_for_status()
+        if not response.ok:
+            # Keep the host model service's reason visible in worker logs;
+            # raise_for_status() alone only reports "500 Server Error".
+            detail = response.text.strip()[:1000] or response.reason or "no response body"
+            raise requests.HTTPError(
+                f"Text-generation service returned HTTP {response.status_code}: {detail}",
+                response=response
+            )
 
         try:
             result = response.json()
